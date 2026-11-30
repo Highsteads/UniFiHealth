@@ -5,8 +5,8 @@
 #              for UniFi controllers (UDM/UDR + legacy). Read-mostly; cmd/devmgr
 #              actions for AP restart / locate.
 # Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (0.7.3-0.9.3); Claude Fable 5.2 (0.10.0-0.10.1)
-# Date:        26-11-2026 15:20
-# Version:     0.10.1
+# Date:        30-11-2026 15:20
+# Version:     0.10.2
 #
 # v0.10.1 (26-11-2026): A FAILED TEST ON AN UNUSED INTERNET PORT IS NOT THE
 #   LINE'S RESULT. A gateway with two internet ports tests both in one run,
@@ -205,7 +205,7 @@ except ImportError:
 
 from presence_fusion import fused_presence, presence_source
 
-PLUGIN_VERSION = "0.10.1"
+PLUGIN_VERSION = "0.10.2"
 FOLDER_NAME = "UniFi Health"
 
 

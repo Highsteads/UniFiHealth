@@ -7,6 +7,10 @@ nav_order: 9
 
 The newest version is at the top.
 
+## 0.10.2 — 30 November 2026
+
+Housekeeping only: nothing changes in how the plugin works. The test files moved out of the plugin bundle into the repository's tests folder, so the bundle holds only what Indigo runs.
+
 ## 0.10.1 — 26 November 2026
 
 **A failed test on an internet port you do not use is not your line's result.**

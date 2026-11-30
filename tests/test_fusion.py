@@ -8,6 +8,9 @@
 # Date:        14-07-2026
 # Version:     1.0
 
+import os as _os
+import sys as _sys
+_sys.path.insert(0, _os.path.normpath(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "UniFiHealth.indigoPlugin", "Contents", "Server Plugin")))
 from presence_fusion import fused_presence, presence_source
 
 AWAY_MIN = 10
