@@ -3,10 +3,25 @@
 # Filename:    plugin.py
 # Description: UniFi Health — WiFi health, client/presence and a config audit
 #              for UniFi controllers (UDM/UDR + legacy). Read-mostly; cmd/devmgr
-#              actions for AP restart / locate.
-# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (0.7.3-0.9.3); Claude Fable 5.2 (0.10.0-0.10.1)
-# Date:        30-11-2026 15:20
-# Version:     0.10.2
+#              actions for AP restart / locate and a PoE port power cycle.
+# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (0.7.3-0.9.3, 0.11.0); Claude Fable 5.2 (0.10.0-0.10.1)
+# Date:        07-12-2026 23:40
+# Version:     0.11.0
+#
+# v0.11.0 (07-12-2026): POWER CYCLE PoE PORT. A new action asks a switch or
+#   gateway to cut and restore PoE on one port (cmd/devmgr power-cycle with
+#   port_idx, unifi_api 1.6). The device and port are picked from the
+#   controller's own list, each port shown with what is on it and its PoE
+#   state (poe_ports.py). A port that cannot supply power, has PoE switched
+#   off, or is not supplying power now is refused before anything is sent: the
+#   controller refuses that last one itself with api.err.InvalidTargetPort
+#   (measured 07-12-2026), and a refusal code is now said in plain words. The
+#   switch answers ok whether or not it acts (27-08-2026), so the log says the
+#   port was asked, and the polls after it say whether the port was seen to
+#   lose power and come back. One request per port in five minutes, four a day.
+#   The action reuses the poll's session and sends nothing while the
+#   controller refuses sign-ins or is not answering; the access point actions
+#   now keep to the same sign-in wait.
 #
 # v0.10.1 (26-11-2026): A FAILED TEST ON AN UNUSED INTERNET PORT IS NOT THE
 #   LINE'S RESULT. A gateway with two internet ports tests both in one run,
@@ -204,8 +219,16 @@ except ImportError:
     PUSHOVER_USER_TOKEN = ""
 
 from presence_fusion import fused_presence, presence_source
+import poe_ports  # noqa: E402
 
-PLUGIN_VERSION = "0.10.2"
+# v0.11.0: Power Cycle PoE Port. The switch answers "ok" whether or not the
+# port drops (measured 27-08-2026), so a request is watched, never trusted.
+POE_COOLDOWN_SECONDS   = 300   # one request per port in five minutes
+POE_REQUESTS_PER_DAY   = 4     # per port in 24 hours, so a trigger cannot loop it
+POE_VERIFY_SECONDS     = 300   # how long the plugin watches for the drop
+POE_FIRST_LOOK_SECONDS = 20    # the first check after a request comes this soon
+
+PLUGIN_VERSION = "0.11.0"
 FOLDER_NAME = "UniFi Health"
 
 
@@ -568,6 +591,10 @@ class Plugin(indigo.PluginBase):
         self.event_triggers = {}   # triggerId -> trigger
         self._alert_times = {}     # alert-key -> last-sent epoch (Pushover debounce)
         self.next_update = 0.0
+        # v0.11.0: Power Cycle PoE Port. (mac, port) -> request record being
+        # watched, and (mac, port) -> epochs of requests in the last 24 hours.
+        self.poe_checks = {}
+        self.poe_requests = {}
 
     def _apply_log_level(self, value):
         """Set the Event Log level from the Log level setting (10/20/30/40).
@@ -670,6 +697,7 @@ class Plugin(indigo.PluginBase):
         for client_id in list(self.client_devices):
             if self._controller_answered(self.client_devices.get(client_id)):
                 self._update_client(indigo.devices[client_id])
+        self._check_poe_cycles()
 
     def _controller_answered(self, controller_id):
         cache = self.controllers.get(controller_id)
@@ -1710,9 +1738,19 @@ class Plugin(indigo.PluginBase):
         except Exception:
             self.logger.error(f"{device.name}: no controller bound")
             return
+        # v0.11.0: while the controller is refusing sign-ins, an action must not
+        # sign in again either: each refusal keeps the lockout going.
+        cache = self.controllers.get(controller_id) or {}
+        if self._now() < cache.get("login_hold_until", 0):
+            self.logger.error(f"{device.name}: '{cmd}' not sent, because the controller is "
+                              f"refusing sign-ins for now")
+            return
         try:
             session = self._session_for(controller)
             ok, msg = session.command(device.address, cmd, **extra)
+        except UniFiLoginRefused as err:
+            self._login_refused(controller, cache, err)
+            return
         except UniFiError as err:
             ok, msg = False, str(err)
         if ok:
@@ -1730,6 +1768,11 @@ class Plugin(indigo.PluginBase):
         self._ap_command(device, "unset-locate")
 
     def validateActionConfigUi(self, valuesDict, typeId, devId):
+        if typeId == "powerCyclePoePort":
+            errors = self._validate_poe_cycle(valuesDict)
+            if errors:
+                return (False, valuesDict, errors)
+            return (True, valuesDict)
         if typeId == "setApTxPower" and valuesDict.get("powerMode") == "custom":
             try:
                 dbm = int(str(valuesDict.get("customDbm", "")).strip())
@@ -1767,6 +1810,196 @@ class Plugin(indigo.PluginBase):
             self.next_update = 0.0
         else:
             self.logger.error(f"{device.name}: {band} transmit power not changed -- {msg}")
+
+    # ── Power Cycle PoE Port (v0.11.0) ─────────────────────────────────────
+
+    def _dialog_controller_id(self, valuesDict):
+        """The controller chosen in the dialog, or the only one there is."""
+        try:
+            chosen = int((valuesDict or {}).get("unifi_controller") or 0)
+        except (TypeError, ValueError):
+            chosen = 0
+        if chosen in self.controllers:
+            return chosen
+        if len(self.controllers) == 1:
+            return next(iter(self.controllers))
+        return 0
+
+    def get_poe_device_list(self, filter="", valuesDict=None, typeId="", targetId=0):
+        """Every switch, gateway or access point with a PoE port, from the
+        controller's last answer. Nothing is typed, so no MAC can be mistyped."""
+        cache = self.controllers.get(self._dialog_controller_id(valuesDict)) or {}
+        items = poe_ports.poe_device_menu(cache.get("devices_by_mac"))
+        return items or [("", "- no PoE switch reported yet -")]
+
+    def get_poe_port_list(self, filter="", valuesDict=None, typeId="", targetId=0):
+        """Every port on the chosen device, with what is on it and its PoE state."""
+        cache = self.controllers.get(self._dialog_controller_id(valuesDict)) or {}
+        mac = str((valuesDict or {}).get("poeDevice") or "")
+        row = (cache.get("devices_by_mac") or {}).get(mac)
+        if not row:
+            return [("", "- choose a device first -")]
+        clients = list((cache.get("clients_by_mac") or {}).values())
+        return poe_ports.port_menu(row, clients)
+
+    def _validate_poe_cycle(self, valuesDict):
+        """Field errors for the Power Cycle PoE Port dialog, {} when it is fine."""
+        errors = {}
+        controller_id = self._dialog_controller_id(valuesDict)
+        if not controller_id:
+            errors["unifi_controller"] = "Choose the UniFi controller."
+            return errors
+        mac = str(valuesDict.get("poeDevice") or "")
+        if not mac:
+            errors["poeDevice"] = "Choose the switch or gateway."
+            return errors
+        cache = self.controllers.get(controller_id) or {}
+        row = (cache.get("devices_by_mac") or {}).get(mac)
+        if row is None:
+            # The controller has not answered since the plugin started. The
+            # action checks again when it runs, so the choice is kept.
+            return errors
+        reason = poe_ports.power_cycle_refusal(row, valuesDict.get("portIdx"))
+        if reason:
+            errors["portIdx"] = f"This port cannot be power-cycled: {reason}."
+        return errors
+
+    def _recent_poe_requests(self, key, now):
+        recent = [t for t in self.poe_requests.get(key, []) if now - t < 24 * 3600]
+        self.poe_requests[key] = recent
+        return recent
+
+    def action_power_cycle_poe(self, action, device=None):
+        """Ask a switch or gateway to cut and restore PoE on one port, then
+        watch the next readings to see whether it really did."""
+        props = action.props
+        controller_id = self._dialog_controller_id(props)
+        cache = self.controllers.get(controller_id)
+        mac = str(props.get("poeDevice") or "")
+        try:
+            idx = int(props.get("portIdx"))
+        except (TypeError, ValueError):
+            idx = None
+        title = "Power Cycle PoE Port"
+        if cache is None:
+            self.logger.error(f"{title}: no UniFi controller is chosen, so nothing was sent.")
+            return
+        controller = indigo.devices[controller_id]
+        now = self._now()
+        if now < cache.get("login_hold_until", 0):
+            self.logger.error(f"{title}: nothing was sent, because {controller.name} is refusing "
+                              f"sign-ins for now. The plugin tries again in "
+                              f"{minutes_text(cache['login_hold_until'] - now)}.")
+            return
+        if not cache.get("poll_ok") or cache.get("session") is None:
+            self.logger.error(f"{title}: nothing was sent, because {controller.name} is not "
+                              f"answering at the moment.")
+            return
+        row = (cache.get("devices_by_mac") or {}).get(mac)
+        where = poe_ports.device_label(row, mac).rsplit(" (", 1)[0] if row else (mac or "the device")
+        if idx is None:
+            self.logger.error(f"{title}: no port is chosen for {where}, so nothing was sent.")
+            return
+        reason = poe_ports.power_cycle_refusal(row, idx)
+        if reason:
+            self.logger.error(f"{title}: port {idx} on {where} was not power-cycled, because {reason}.")
+            return
+        key = (mac.lower(), idx)
+        recent = self._recent_poe_requests(key, now)
+        if recent and now - max(recent) < POE_COOLDOWN_SECONDS:
+            wait = POE_COOLDOWN_SECONDS - (now - max(recent))
+            self.logger.warning(f"{title}: port {idx} on {where} was asked to power-cycle less "
+                                f"than {minutes_text(POE_COOLDOWN_SECONDS)} ago, so it was not "
+                                f"asked again. Try again in {minutes_text(max(60, wait))}.")
+            return
+        if len(recent) >= POE_REQUESTS_PER_DAY:
+            self.logger.warning(f"{title}: port {idx} on {where} has already been asked to "
+                                f"power-cycle {len(recent)} times in 24 hours, so it was not "
+                                f"asked again. This stops a trigger cutting a port in a loop.")
+            return
+
+        clients = list((cache.get("clients_by_mac") or {}).values())
+        on_it = poe_ports.join_words(poe_ports.clients_on_port(clients, mac, idx))
+        before = poe_ports.port_snapshot(row, idx, clients, cache.get("poll_epoch", now))
+        try:
+            outcome, detail = cache["session"].power_cycle_port(mac, idx)
+        except UniFiLoginRefused as err:
+            self._login_refused(controller, cache, err)
+            self.logger.error(f"{title}: port {idx} on {where} was not power-cycled, because "
+                              f"the controller refused the sign-in.")
+            return
+        except Exception as err:
+            outcome, detail = "unknown", f"the controller did not answer ({err})"
+        if outcome == "refused":
+            self.logger.error(f"{title}: port {idx} on {where} was not power-cycled, because "
+                              f"{poe_ports.refusal_words(detail)}.")
+            return
+
+        sent_at = self._now()
+        recent.append(sent_at)
+        feeds = f", which feeds {on_it}" if on_it else ""
+        if outcome == "accepted":
+            self.logger.info(f"{title}: asked {where} to power-cycle port {idx}{feeds}. The "
+                             f"switch says yes whether or not it acts, so the plugin will "
+                             f"check over the next {minutes_text(POE_VERIFY_SECONDS)} that "
+                             f"the port really lost power.")
+        else:
+            self.logger.warning(f"{title}: asked {where} to power-cycle port {idx}{feeds}, but "
+                                f"{detail}, so the switch may or may not have acted. The "
+                                f"plugin will check over the next "
+                                f"{minutes_text(POE_VERIFY_SECONDS)}.")
+        if not poe_ports.can_watch(before):
+            self.logger.info(f"{title}: {where} reports nothing about port {idx} that would "
+                             f"show a power cut, so the plugin cannot confirm it happened.")
+            return
+        self.poe_checks[key] = {"controller_id": controller_id, "mac": mac, "port": idx,
+                                "where": where, "sent_at": sent_at, "before": before,
+                                "dropped": ""}
+        self.next_update = min(self.next_update, sent_at + POE_FIRST_LOOK_SECONDS)
+
+    def _check_poe_cycles(self):
+        """After each poll: say whether each watched port lost power and came
+        back. Each request gets one closing line, then is forgotten."""
+        checks = getattr(self, "poe_checks", None)
+        if not checks:
+            return
+        now = self._now()
+        for key, rec in list(checks.items()):
+            try:
+                cache = self.controllers.get(rec["controller_id"])
+                if cache is None:
+                    checks.pop(key, None)
+                    continue
+                port_words = f"Port {rec['port']} on {rec['where']}"
+                if cache.get("poll_ok") and cache.get("poll_epoch", 0) > rec["sent_at"]:
+                    row = (cache.get("devices_by_mac") or {}).get(rec["mac"])
+                    clients = list((cache.get("clients_by_mac") or {}).values())
+                    after = poe_ports.port_snapshot(row, rec["port"], clients, cache["poll_epoch"])
+                    if not rec["dropped"]:
+                        rec["dropped"] = poe_ports.drop_evidence(rec["before"], after, rec["sent_at"])
+                    if rec["dropped"] and poe_ports.is_back(after):
+                        self.logger.info(f"Power Cycle PoE Port: {port_words} lost power and came "
+                                         f"back ({rec['dropped']}).")
+                        checks.pop(key, None)
+                        continue
+                if now - rec["sent_at"] < POE_VERIFY_SECONDS:
+                    if rec["dropped"]:
+                        self.next_update = min(self.next_update, now + POE_FIRST_LOOK_SECONDS)
+                    continue
+                if rec["dropped"]:
+                    self.logger.warning(f"Power Cycle PoE Port: {port_words} lost power, and "
+                                        f"has not come back in the "
+                                        f"{minutes_text(POE_VERIFY_SECONDS)} since.")
+                else:
+                    self.logger.warning(f"Power Cycle PoE Port: no sign that port {rec['port']} "
+                                        f"on {rec['where']} lost power in the "
+                                        f"{minutes_text(POE_VERIFY_SECONDS)} since the request. The "
+                                        f"switch sometimes accepts a power cycle and does nothing; "
+                                        f"if the device is still stuck, run the action again.")
+                checks.pop(key, None)
+            except Exception as err:
+                self.logger.debug(f"PoE check {key}: {err}")
+                checks.pop(key, None)
 
     def actionControlSensor(self, action, dev):
         # unifiAP + unifiClient are type="sensor"; without this a Send Status Request logs

@@ -5,10 +5,17 @@
 #              UniFiHealth plugin. Handles UniFi OS (UDM/UDR) and legacy
 #              controllers. Read endpoints for health/diagnostics; cmd/devmgr
 #              for AP restart / PoE power-cycle / locate.
-# Author:      CliveS & Claude Opus 4.8; Claude Opus 5.5 (1.2-1.4); Claude Fable 5.2 (1.5)
-# Date:        26-11-2026
-# Version:     1.5
+# Author:      CliveS & Claude Opus 4.8; Claude Opus 5.5 (1.2-1.4, 1.6); Claude Fable 5.2 (1.5)
+# Date:        07-12-2026
+# Version:     1.6
 #
+# v1.6 (07-12-2026): power_cycle_port -- POST cmd/devmgr {"cmd": "power-cycle",
+#   "mac", "port_idx"} (the body aiounifi and Durosity's plugin send, and the
+#   house's own script since 27-08-2026), answered as accepted, refused (with
+#   the controller's own code, e.g. api.err.InvalidTargetPort) or unknown (no
+#   answer, or a 5xx, when the switch may have acted). command() now keeps the
+#   controller's refusal code instead of only "HTTP 400", reads rc on a 200,
+#   and signs in again once on a 401 like every read does.
 # v1.5 (26-11-2026): get_speedtests -- the gateway's stored speed tests, one
 #   row for each test on each internet port (v2 API, UniFi OS only).
 # v1.4 (19-11-2026): read_timeout -- a GET waits that long for its answer once
@@ -230,22 +237,81 @@ class UniFiSession:
         return rows[0] if rows else {}
 
     # ── commands (cmd/devmgr) — restart / power-cycle / locate ─────────────
-    def command(self, mac, cmd, site="default", **extra):
-        """Issue a devmgr command. Returns (ok: bool, message: str). Uses the
-        CSRF token captured at login. cmd/devmgr is a command endpoint (distinct
-        from the config-REST endpoint that 404s on some firmware)."""
+    def _post_command(self, body, site="default"):
+        """POST one cmd/devmgr body. Returns the response; signs in again once
+        on a 401 (a 401 means the command was not acted on, so it is safe to
+        send again). Connection errors are left to the caller."""
         if self.session is None:
             self.login()
         url = f"{self.base}{self._prefix}/s/{site}/cmd/devmgr"
+        r = self.session.post(url, json=body, timeout=self.timeout)
+        if r.status_code == 401:
+            self._log("session expired (401) on a command — re-login")
+            self.login()
+            r = self.session.post(url, json=body, timeout=self.timeout)
+        return r
+
+    @staticmethod
+    def _meta(response):
+        """The controller's meta block ({rc, msg}), or {} when the body is not JSON."""
+        try:
+            body = response.json()
+        except Exception:
+            return {}
+        meta = body.get("meta") if isinstance(body, dict) else None
+        return meta if isinstance(meta, dict) else {}
+
+    def command(self, mac, cmd, site="default", **extra):
+        """Issue a devmgr command. Returns (ok: bool, message: str). Uses the
+        CSRF token captured at login. cmd/devmgr is a command endpoint (distinct
+        from the config-REST endpoint that 404s on some firmware).
+
+        v1.6: a refusal keeps the controller's own code (meta.msg), so the
+        caller can say why, and a 200 whose rc is not "ok" is a refusal too."""
         body = {"cmd": cmd, "mac": mac}
         body.update(extra)
         try:
-            r = self.session.post(url, json=body, timeout=self.timeout)
+            r = self._post_command(body, site)
+        except UniFiLoginRefused:
+            raise
         except Exception as err:
             return False, f"command connection error: {err}"
-        if r.status_code != 200:
-            return False, f"command '{cmd}' -> HTTP {r.status_code}"
+        meta = self._meta(r)
+        if r.status_code != 200 or meta.get("rc", "ok") != "ok":
+            code = str(meta.get("msg") or "").strip()
+            return False, (f"command '{cmd}' -> HTTP {r.status_code}"
+                           + (f" {code}" if code else ""))
         return True, "ok"
+
+    def power_cycle_port(self, mac, port_idx, site="default"):
+        """Ask a switch (or gateway) to cut and restore PoE on one port.
+
+        Returns (outcome, detail):
+          "accepted" -- the controller answered rc "ok". NOT proof the port
+                        dropped: the switch answers ok whether or not it acts
+                        (measured 27-08-2026), so the caller must watch for it.
+          "refused"  -- an answer that says no; detail is the controller's code
+                        (e.g. "api.err.InvalidTargetPort", HTTP 400, measured
+                        07-12-2026) or "HTTP <n>" when it gave none.
+          "unknown"  -- no answer, or a 5xx: the switch may have acted.
+        A refused sign-in raises UniFiLoginRefused, as every call does.
+        """
+        body = {"cmd": "power-cycle", "mac": mac, "port_idx": int(port_idx)}
+        try:
+            r = self._post_command(body, site)
+        except UniFiLoginRefused:
+            raise
+        except Exception as err:
+            return "unknown", f"the controller did not answer ({err})"
+        if r.status_code >= 500:
+            return "unknown", f"the controller answered HTTP {r.status_code}"
+        meta = self._meta(r)
+        if r.status_code == 200 and meta.get("rc") == "ok":
+            return "accepted", "ok"
+        if r.status_code == 200 and not meta:
+            return "unknown", "the controller's answer could not be read"
+        code = str(meta.get("msg") or "").strip()
+        return "refused", code or f"HTTP {r.status_code}"
 
     # ── config WRITE (rest/device) ─────────────────────────────────────────
     # Added 29-08-2026. Everything above this line is read-only; everything

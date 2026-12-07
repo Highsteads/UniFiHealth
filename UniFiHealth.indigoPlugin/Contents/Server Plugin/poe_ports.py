@@ -1,0 +1,289 @@
+#! /usr/bin/env python
+# -*- coding: utf-8 -*-
+# Filename:    poe_ports.py
+# Description: Pure logic for the Power Cycle PoE Port action (v0.11.0): which
+#              UniFi devices have PoE ports, how each port reads in the action
+#              dialog, whether a port may be power-cycled, and whether a later
+#              reading shows that the port really lost power. No Indigo, no
+#              network: everything works on the rows stat/device and stat/sta
+#              already return, so it runs under tests unchanged.
+# Author:      CliveS & Claude Opus 5.5
+# Date:        07-12-2026
+# Version:     1.0
+#
+# Field names, from three sources that agree:
+#   * the live UDR7 (UniFi Network 11), stat/device read on 07-12-2026: each
+#     port in port_table carries port_idx, name, up, port_poe (the port can
+#     supply power), poe_mode ("auto", "off", "pasv24", "passthrough"),
+#     poe_enable (it is supplying power now), poe_power (watts, as text) and,
+#     depending on the model, link_down_count, uptime and
+#     last_connection.connected_at.
+#   * aiounifi (Home Assistant's UniFi library), models/port.py and
+#     DevicePowerCyclePortRequest: POST cmd/devmgr
+#     {"cmd": "power-cycle", "mac": <device mac>, "port_idx": <n>}.
+#     Home Assistant offers the button only where port_poe is true and enables
+#     it only while poe_enable is true.
+#   * Durosity's UniFi Indigo plugin (MIT), cycle_port_poe: the same body.
+# Ubiquiti's documented API (Network 10.1.68, integration.json) has the same
+# action as POST .../devices/{id}/interfaces/ports/{idx}/actions
+# {"action": "POWER_CYCLE"}, but that needs an API key, which this plugin does
+# not use.
+
+# Seconds of slack when comparing an uptime with the time between two readings:
+# the controller's own figures are refreshed every few seconds, not exactly.
+UPTIME_SLACK_SECONDS = 30
+
+# The controller's refusal codes, in plain words. InvalidTargetPort was measured
+# on 07-12-2026: a US-24-250W refused port 20 (link down, poe_mode auto,
+# poe_enable false) with HTTP 400 and
+# {"meta":{"rc":"error","port":20,"msg":"api.err.InvalidTargetPort"}}.
+# The other two are UniFi's general refusals, seen in other cmd/ answers.
+REFUSAL_WORDS = {
+    "api.err.InvalidTargetPort": ("the switch says that port cannot be power-cycled, "
+                                  "which it answers when the port is not supplying "
+                                  "power to anything"),
+    "api.err.NoPermission":      ("the account the plugin signs in with is not allowed "
+                                  "to manage devices"),
+    "api.err.UnknownDevice":     "the controller does not know that device",
+}
+
+
+def refusal_words(code):
+    """Plain words for a controller refusal code. An unknown code is quoted, so
+    a new one shows up in the log rather than being guessed at."""
+    code = str(code or "").strip()
+    if code in REFUSAL_WORDS:
+        return REFUSAL_WORDS[code]
+    if code:
+        return f'the controller refused it with "{code}"'
+    return "the controller refused it without saying why"
+
+
+def _as_int(value):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _as_float(value):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def find_port(device_row, port_idx):
+    """The port_table entry with this port number, or None."""
+    idx = _as_int(port_idx)
+    if idx is None or not isinstance(device_row, dict):
+        return None
+    for port in device_row.get("port_table") or []:
+        if _as_int(port.get("port_idx")) == idx:
+            return port
+    return None
+
+
+def has_poe_ports(device_row):
+    """True when any port on this device can supply power."""
+    return any(bool(p.get("port_poe")) for p in (device_row or {}).get("port_table") or [])
+
+
+DEVICE_KINDS = {"usw": "switch", "udm": "gateway", "ugw": "gateway", "uxg": "gateway",
+                "uap": "access point"}
+
+
+def device_label(device_row, mac=""):
+    """'Server Room US-24 (switch)' for the dialog."""
+    row = device_row or {}
+    name = str(row.get("name") or row.get("model") or mac or "unnamed device").strip()
+    kind = DEVICE_KINDS.get(str(row.get("type") or ""), "")
+    return f"{name} ({kind})" if kind else name
+
+
+def poe_device_menu(devices_by_mac):
+    """(mac, label) for every device with a PoE port, sorted by name."""
+    items = [(mac, device_label(row, mac)) for mac, row in (devices_by_mac or {}).items()
+             if mac and has_poe_ports(row)]
+    items.sort(key=lambda t: t[1].lower())
+    return items
+
+
+def port_name(port):
+    """'Port 2', or 'Port 2 (PoE Out + Data)' where the port has a name of its own."""
+    idx = _as_int(port.get("port_idx"))
+    name = str(port.get("name") or "").strip()
+    base = f"Port {idx}" if idx is not None else "Port ?"
+    if name and name != base:
+        return f"{base} ({name})"
+    return base
+
+
+def watts_words(power):
+    """'1.6 W' from '1.55'; '' when there is no figure or it is nought."""
+    watts = _as_float(power)
+    if watts is None or watts <= 0:
+        return ""
+    return f"{watts:.1f} W"
+
+
+def port_power_words(port):
+    """What the port's power is doing, as a person would say it."""
+    if not port.get("port_poe"):
+        return "no PoE"
+    if str(port.get("poe_mode") or "").lower() == "off":
+        return "PoE switched off"
+    if port.get("poe_enable") is True:
+        watts = watts_words(port.get("poe_power"))
+        return f"PoE on, {watts}" if watts else "PoE on"
+    return "PoE allowed, powering nothing"
+
+
+def clients_on_port(clients, device_mac, port_idx):
+    """Names of the wired clients the controller places on this port."""
+    idx = _as_int(port_idx)
+    mac = str(device_mac or "").lower()
+    names = []
+    for c in clients or []:
+        if not c.get("is_wired", True):
+            continue
+        if str(c.get("sw_mac") or "").lower() != mac or _as_int(c.get("sw_port")) != idx:
+            continue
+        names.append(str(c.get("name") or c.get("hostname") or c.get("oui") or c.get("mac") or "a device"))
+    return sorted(set(names), key=str.lower)
+
+
+def join_words(items):
+    """'a', 'a and b', 'a, b and c'."""
+    items = [str(i) for i in items if str(i)]
+    if not items:
+        return ""
+    if len(items) == 1:
+        return items[0]
+    return ", ".join(items[:-1]) + " and " + items[-1]
+
+
+def port_menu(device_row, clients=None):
+    """(str(port_idx), label) for every port on this device, in port order.
+
+    Every port is listed, PoE or not, so the dialog shows the whole switch; the
+    dialog's check and the action refuse a port that cannot be power-cycled.
+    """
+    row = device_row or {}
+    mac = row.get("mac", "")
+    items = []
+    for port in row.get("port_table") or []:
+        idx = _as_int(port.get("port_idx"))
+        if idx is None:
+            continue
+        parts = [port_name(port)]
+        on_it = clients_on_port(clients, mac, idx)
+        if on_it:
+            parts.append(join_words(on_it))
+        parts.append(port_power_words(port))
+        items.append((idx, (str(idx), " - ".join(parts))))
+    items.sort(key=lambda t: t[0])
+    return [item for _, item in items]
+
+
+def power_cycle_refusal(device_row, port_idx):
+    """Why this port must not be power-cycled, or '' when it may be.
+
+    Refused: a device the controller does not list, a port it does not have, a
+    port that cannot supply power, one whose PoE is switched off, and one that
+    is not supplying power now (poe_enable not true). The last is what the
+    controller itself refuses with api.err.InvalidTargetPort (07-12-2026).
+    """
+    if not isinstance(device_row, dict) or not device_row:
+        return "the controller does not list that device any more"
+    idx = _as_int(port_idx)
+    if idx is None:
+        return "no port was chosen"
+    port = find_port(device_row, idx)
+    if port is None:
+        return f"it has no port {idx}"
+    if not port.get("port_poe"):
+        return f"port {idx} cannot supply power over the network cable"
+    if str(port.get("poe_mode") or "").lower() == "off":
+        return f"PoE is switched off on port {idx}, so there is no power to cut"
+    if port.get("poe_enable") is not True:
+        return f"port {idx} is not supplying power to anything at the moment"
+    return ""
+
+
+# ── Did the port really lose power? ─────────────────────────────────────────
+#
+# The switch answers "ok" whether or not the port drops (measured 27-08-2026
+# by startup_z2m_check.py: the first call changed nothing, an identical second
+# call thirty seconds later worked). So the answer proves nothing, and the
+# plugin watches the next readings instead. stat/event answered 404 on the UDR7
+# (07-12-2026), so the controller's event list is not used.
+
+def port_snapshot(device_row, port_idx, clients, polled_at):
+    """What can later show a drop, read from one poll."""
+    port = find_port(device_row, port_idx) or {}
+    mac = str((device_row or {}).get("mac") or "").lower()
+    idx = _as_int(port_idx)
+    last = port.get("last_connection") if isinstance(port.get("last_connection"), dict) else {}
+    client_uptimes = {}
+    for c in clients or []:
+        if str(c.get("sw_mac") or "").lower() == mac and _as_int(c.get("sw_port")) == idx:
+            up = _as_float(c.get("uptime"))
+            if up is not None and c.get("mac"):
+                client_uptimes[c["mac"]] = up
+    return {
+        "polled_at":       float(polled_at or 0),
+        "up":              port.get("up"),
+        "poe_enable":      port.get("poe_enable"),
+        "link_down_count": _as_int(port.get("link_down_count")),
+        "connected_at":    _as_float(last.get("connected_at")),
+        "port_uptime":     _as_float(port.get("uptime")),
+        "clients":         client_uptimes,
+    }
+
+
+def can_watch(before):
+    """True when the reading before the request holds anything that would show
+    a drop later. A port with none of these cannot be checked."""
+    return bool(before.get("link_down_count") is not None
+                or before.get("connected_at") is not None
+                or before.get("port_uptime") is not None
+                or before.get("clients"))
+
+
+def _restarted(before_up, after_up, before_at, after_at):
+    """An uptime that grew less than the time between the readings restarted."""
+    if before_up is None or after_up is None:
+        return False
+    return after_up < before_up + (after_at - before_at) - UPTIME_SLACK_SECONDS
+
+
+def drop_evidence(before, after, sent_at):
+    """Plain words for what shows the port lost power, or '' for nothing.
+
+    `before` is the reading the request was made from, `after` a reading from a
+    poll that ran after the request was sent.
+    """
+    if after.get("polled_at", 0) <= sent_at:
+        return ""
+    if after.get("up") is False or after.get("poe_enable") is False:
+        return "the port was seen without power"
+    b_ldc, a_ldc = before.get("link_down_count"), after.get("link_down_count")
+    if b_ldc is not None and a_ldc is not None and a_ldc > b_ldc:
+        return "the switch counted the link going down"
+    b_con, a_con = before.get("connected_at"), after.get("connected_at")
+    if b_con is not None and a_con is not None and a_con > b_con:
+        return "the link came up again after the request"
+    if _restarted(before.get("port_uptime"), after.get("port_uptime"),
+                  before.get("polled_at", 0), after.get("polled_at", 0)):
+        return "the port's time up started again"
+    for mac, up in (before.get("clients") or {}).items():
+        if _restarted(up, (after.get("clients") or {}).get(mac),
+                      before.get("polled_at", 0), after.get("polled_at", 0)):
+            return "the device on the port reconnected"
+    return ""
+
+
+def is_back(after):
+    """The port has its link and is supplying power again."""
+    return after.get("up") is True and after.get("poe_enable") is True

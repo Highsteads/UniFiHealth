@@ -52,6 +52,34 @@
         </ConfigUI>
     </Action>
 
+    <!-- v0.11.0: cut and restore PoE on one port of a switch or gateway, via
+         cmd/devmgr power-cycle. The device and port come from the controller's
+         own list; a port not supplying power is refused before anything is
+         sent, and the plugin watches the next readings for the drop. -->
+    <Action id="powerCyclePoePort" uiPath="DeviceActions">
+        <Name>Power Cycle PoE Port</Name>
+        <CallbackMethod>action_power_cycle_poe</CallbackMethod>
+        <ConfigUI>
+            <Field id="unifi_controller" type="menu">
+                <Label>UniFi Controller:</Label>
+                <List class="self" method="get_controller_list" dynamicReload="true"/>
+                <CallbackMethod>menuChanged</CallbackMethod>
+            </Field>
+            <Field id="poeDevice" type="menu">
+                <Label>Switch or gateway:</Label>
+                <List class="self" method="get_poe_device_list" dynamicReload="true"/>
+                <CallbackMethod>menuChanged</CallbackMethod>
+            </Field>
+            <Field id="portIdx" type="menu">
+                <Label>Port:</Label>
+                <List class="self" method="get_poe_port_list" dynamicReload="true"/>
+            </Field>
+            <Field id="poeCycleNote" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Whatever is plugged into the port loses power for a few seconds and starts again. Only a port that is supplying power now can be power-cycled. The list shows what the controller says is on each port. A port is asked at most once in five minutes and four times a day.</Label>
+            </Field>
+        </ConfigUI>
+    </Action>
+
     <Action id="refreshData" uiPath="DeviceActions">
         <Name>Refresh UniFi Data Now</Name>
         <CallbackMethod>action_refresh_now</CallbackMethod>

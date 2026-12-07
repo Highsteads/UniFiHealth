@@ -15,9 +15,12 @@ Add these to an action group, a schedule or a trigger. They are under **Device A
 | **Locate Access Point (flash LED)** | Makes the access point's light flash so you can pick it out, which helps when several look the same. |
 | **Stop Locating Access Point** | Stops the flashing. |
 | **Set Access Point Transmit Power** | Sets one band (2.4, 5 or 6 GHz) on the access point you choose to Auto, Low, Medium, High, or Custom with a figure in dBm. The access point restarts that radio, so its devices reconnect within a minute or two. The plugin reads the setting back and says in the Event Log whether the controller kept it. A band you have switched off is left off. |
+| **Power Cycle PoE Port** | Asks a UniFi switch, or a gateway with PoE ports, to cut the power on one port for a few seconds, which restarts whatever is plugged in there. Pick the switch or gateway, then the port: the list shows each port with what the controller says is on it and whether it is supplying power. A port that is not supplying power is turned down. The Event Log says the port was asked, then within five minutes whether it was seen to lose power and come back. [How it works](how-it-works.md#power-cycling-a-poe-port) has the detail. |
 | **Refresh UniFi Data Now** | Checks the controller straight away rather than waiting for the next check. |
 
-These four access point actions change something on the controller, so the account the plugin signs in with must be allowed to manage devices. The Event Log says whether each one was sent, and gives the controller's reply if it was turned away.
+The four access point actions and **Power Cycle PoE Port** change something on the controller, so the account the plugin signs in with must be allowed to manage devices. The Event Log says whether each one was sent, and gives the controller's reply in plain words if it was turned away. None of them is sent while the controller is refusing sign-ins.
+
+**Power Cycle PoE Port** has been tested against answers recorded from a real UniFi switch. The request it sends is the one my own house script has used on a UniFi US-24 switch since August 2026, but the action itself has not yet been run on a live port.
 
 **Send Status Request** on an access point or a UniFi WiFi Client also checks the controller straight away.
 

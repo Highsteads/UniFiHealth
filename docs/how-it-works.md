@@ -11,11 +11,11 @@ You do not need to know all of this to use the plugin. It is here for anyone who
 
 Every 60 seconds, or whatever you set in **Update frequency**, the plugin asks the controller for its list of devices, the devices connected to it, its own health report and the neighbouring networks its access points can hear. It brings the controller, access point and UniFi WiFi Client devices up to date from those answers.
 
-It waits up to eight seconds for each answer.
+It gives up after eight seconds if it cannot reach the controller at all.
 
 If the controller cannot be found, the controller device shows **Unreachable** and the Event Log has a warning at each check until it can. If the controller turns the username and password away, the device shows **Sign-in refused** and the plugin waits before it asks again: 5 minutes, then 10, 20, 40, and at most 60. A console locks an account after several wrong sign-ins, and asking every minute would keep that lock going. Once the plugin is signed in, it waits up to 45 seconds for each answer, since a UDR7 sometimes takes 10 to 30 seconds to list its devices. A single check that gets no answer says nothing and the plugin tries again at the next check; a second in a row gives one warning in the Event Log. If three checks in a row get no answer, the controller device shows **Unreachable**, just as it does when the plugin cannot sign in. While the controller is not answering, the access point and UniFi WiFi Client devices keep what they last showed, with one exception: a phone with a geofence switch paired follows the switch, as the next section explains. When the controller answers again after that warning, the log says how many checks were missed.
 
-The plugin only reads from the controller, apart from three things you ask for yourself: restarting an access point, flashing its light, and the **Apply Minimum RSSI** menu item.
+The plugin only reads from the controller, apart from the things you ask for yourself: restarting an access point, flashing its light, setting an access point's transmit power, power-cycling a PoE port, and the **Apply Minimum RSSI** menu item. While the controller is refusing sign-ins, none of them is sent, because each refused sign-in keeps the controller's lock going.
 
 ## Keeping the list of access points in step
 
@@ -26,6 +26,18 @@ When you remove an access point from UniFi — you forget it, or replace it — 
 If a trigger, schedule, action group or control page still uses the device, the plugin leaves it in place instead. The Event Log says once what still uses it, and the device's summary reads **Removed from controller (still referenced)**. Delete it yourself once nothing uses it.
 
 You can turn both of these off in the plugin's settings.
+
+## Power-cycling a PoE port
+
+**Power Cycle PoE Port** asks a UniFi switch, or a gateway with PoE ports, to cut the power on one port for a few seconds and then turn it back on, which restarts whatever is plugged in there. It is the same as pulling the cable out and pushing it back in, without the ladder.
+
+The plugin only asks when the port is supplying power at that moment. A port with no PoE, a port whose PoE is switched off and a port with nothing drawing power are all turned down before anything is sent, and the Event Log says why. The switch itself refuses a port that is not supplying power, and the plugin passes on its answer in plain words.
+
+A UniFi switch says yes to the request whether or not it acts on it. I found that out in August 2026, when the first request to restart one of my Zigbee hubs did nothing and an identical one thirty seconds later worked. So the Event Log first says the port was **asked** to power-cycle, and the plugin then watches the next few checks of the controller, the first about 20 seconds later. Within five minutes the log says one of three things: the port lost power and came back, it lost power and has not come back, or there was no sign that it lost power at all. In the last case, run the action again if the device is still stuck.
+
+To tell, the plugin looks at what the switch reports about the port, and at the devices the controller places on it. Some switches report more than others. If neither the switch nor any device on the port gives the plugin anything to go on, the Event Log says the plugin cannot confirm the power went off.
+
+So that a trigger cannot cut a port over and over, each port is asked at most once in five minutes and four times in 24 hours. Restarting the plugin starts those counts again.
 
 ## Restarts and dropouts
 

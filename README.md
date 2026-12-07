@@ -2,7 +2,7 @@
 
 **See how well your UniFi Wi-Fi is working from Indigo, and which settings are holding it back.**
 
-**Version:** 0.10.2 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later and a UniFi controller
+**Version:** 0.11.0 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later and a UniFi controller
 
 **[Read the full guide](https://highsteads.github.io/UniFiHealth/)** — setting up, what everything means, and what to do when something goes wrong.
 
@@ -21,6 +21,7 @@ This plugin lets [Indigo](https://www.indigodomo.com) keep an eye on a UniFi Wi-
 - **Tells you who is home.** A phone you choose has a home or away state, and with Apple Home passing on the phone's location it can say "away" within seconds of leaving.
 - **Sends one Pushover message with the cause** when an access point restarts or the controller shows **Unreachable**, if you use the Pushover plugin.
 - **Restarts an access point, flashes its light** so you can find it, **or sets a band's transmit power**, from an Indigo action.
+- **Power-cycles a PoE port** on a UniFi switch or gateway, to restart a stuck camera or hub without a ladder, and then checks that the port really did lose power.
 
 ## What it works with
 
@@ -42,6 +43,8 @@ The UniFi Network controller, on a UniFi console such as a Dream Machine or Drea
 The [full guide](https://highsteads.github.io/UniFiHealth/) goes through each step, explains every setting, and covers what to do if something does not work.
 
 ## What's new
+
+**v0.11.0** — A new action, **Power Cycle PoE Port**, cuts the power on one port of a UniFi switch or gateway for a few seconds, which restarts whatever is plugged in there. You pick the switch and the port from the controller's own list, which shows what is on each port and whether it is supplying power, and a port that is not supplying power is turned down before anything is sent. A UniFi switch says yes whether or not it acts, so the plugin then watches the port and says within five minutes whether it lost power and came back. Each port is asked at most once in five minutes and four times a day. The action has been tested against answers recorded from a real switch, but not yet run on a live port.
 
 **v0.10.2** — Housekeeping only: nothing changes in how the plugin works. The test files moved out of the plugin bundle into the repository's tests folder, so the bundle holds only what Indigo runs.
 

@@ -7,6 +7,19 @@ nav_order: 9
 
 The newest version is at the top.
 
+## 0.11.0 — 7 December 2026
+
+**Power Cycle PoE Port**, a new action.
+
+- It asks a UniFi switch, or a gateway with PoE ports, to cut the power on one port for a few seconds, which restarts whatever is plugged in there: a camera, a Zigbee hub, an access point.
+- You pick the switch or gateway from the devices the controller reports, then the port. The port list shows what the controller says is on each port and whether it is supplying power, so there is no address to type and get wrong.
+- A port with no PoE, with its PoE switched off, or with nothing drawing power is turned down before anything is sent. The dialog says so when you save it, and the action says so again when it runs, in case things have changed since. A UniFi switch refuses that last kind of port itself, and the plugin now passes on any refusal from the controller in plain words rather than as "HTTP 400".
+- A UniFi switch says yes to the request whether or not it acts on it, so the Event Log says the port was **asked**. The plugin then watches the next few checks and says within five minutes whether the port lost power and came back, lost power and has not come back, or showed no sign of losing power.
+- Each port is asked at most once in five minutes and four times in 24 hours, so a trigger cannot cut a port in a loop.
+- Nothing is sent while the controller is refusing sign-ins or not answering, and the action uses the plugin's existing connection rather than signing in again. **Restart Access Point**, **Locate Access Point** and **Stop Locating Access Point** now also send nothing while the controller is refusing sign-ins, where before each one signed in again.
+- Tested against answers recorded from a real UniFi switch. The request is the one my own house script has used since August 2026, but the action itself has not yet been run on a live port.
+- The **How it works** page no longer says the plugin waits only eight seconds for an answer, or that it changes only three things on the controller.
+
 ## 0.10.2 — 30 November 2026
 
 Housekeeping only: nothing changes in how the plugin works. The test files moved out of the plugin bundle into the repository's tests folder, so the bundle holds only what Indigo runs.
