@@ -17,6 +17,12 @@
 #   Second review: a reading is dated by when its poll's reads were sent, and a
 #   start or connect time counts only when it is provably after the request
 #   (the slack is taken off, not added).
+#   Third review: a change from the reading before (the link down, the power
+#   off, the link-down counter higher) is never proof by itself, because that
+#   reading can describe the port up to about 30 s before it was taken. It is
+#   'may have', or nothing at all when the port's own uptime or connect time
+#   shows its link has been up since before the request. A reading is also
+#   dated by when its answer came (answered_at), for that check.
 #
 # Field names, from three sources that agree:
 #   * the live UDR7 (UniFi Network 11), stat/device read on 07-12-2026: each
@@ -36,15 +42,11 @@
 # {"action": "POWER_CYCLE"}, but that needs an API key, which this plugin does
 # not use.
 
-# Seconds of slack when comparing an uptime with the time between two readings:
-# the controller's own figures are refreshed every few seconds, not exactly.
+# How old the controller's figures may be when it hands them over, and the
+# slack allowed between its clock and this Mac's. A port's uptime and connect
+# time are judged with this margin, so only a link that came back more than
+# about 30 s after the request counts as proof that the request cut its power.
 UPTIME_SLACK_SECONDS = 30
-
-# A change from the reading the request was made from (the link down, the
-# power off, the link-down counter higher) proves the request did it only when
-# that reading was taken this close before the request. Polls come once a
-# minute, so an older reading leaves room for the change to have come first.
-FRESH_BEFORE_SECONDS = 30
 
 # The controller's refusal codes, in plain words. InvalidTargetPort was measured
 # on 07-12-2026: a US-24-250W refused port 20 (link down, poe_mode auto,
@@ -232,8 +234,12 @@ def power_cycle_refusal(device_row, port_idx):
 # plugin watches the next readings instead. stat/event answered 404 on the UDR7
 # (07-12-2026), so the controller's event list is not used.
 
-def port_snapshot(device_row, port_idx, clients, polled_at):
-    """What can later show a drop, read from one poll."""
+def port_snapshot(device_row, port_idx, clients, polled_at, answered_at=None):
+    """What can later show a drop, read from one poll.
+
+    polled_at is when the reads were sent and answered_at when the answer came
+    (the same when not given): the figures describe some moment between
+    polled_at - UPTIME_SLACK_SECONDS and answered_at."""
     port = find_port(device_row, port_idx) or {}
     mac = str((device_row or {}).get("mac") or "").lower()
     idx = _as_int(port_idx)
@@ -246,6 +252,7 @@ def port_snapshot(device_row, port_idx, clients, polled_at):
                 client_uptimes[c["mac"]] = up
     return {
         "polled_at":       float(polled_at or 0),
+        "answered_at":     float(answered_at if answered_at is not None else (polled_at or 0)),
         "up":              port.get("up"),
         "poe_enable":      port.get("poe_enable"),
         "link_down_count": _as_int(port.get("link_down_count")),
@@ -277,10 +284,21 @@ def _began_after(uptime, read_from, sent_at):
     return uptime < (read_from - sent_at) - UPTIME_SLACK_SECONDS
 
 
-def is_fresh(before, sent_at):
-    """True when the reading the request was made from is recent enough that a
-    change seen afterwards must have come after the request."""
-    return 0 <= sent_at - before.get("polled_at", 0) <= FRESH_BEFORE_SECONDS
+def _up_since_before(after, sent_at):
+    """True when the reading shows the port's link has been up since before the
+    request, so it cannot have lost power after it.
+
+    The uptime is taken from the answer time, the latest moment the figure can
+    describe, so the start it gives is the latest the link can have come up.
+    A connect time is the controller's own clock, so the slack is added."""
+    if after.get("up") is not True:
+        return False
+    answered = after.get("answered_at", after.get("polled_at", 0))
+    uptime = after.get("port_uptime")
+    if uptime is not None and answered - uptime < sent_at:
+        return True
+    con = after.get("connected_at")
+    return con is not None and con + UPTIME_SLACK_SECONDS < sent_at
 
 
 def drop_evidence(before, after, sent_at):
@@ -288,19 +306,25 @@ def drop_evidence(before, after, sent_at):
 
     `before` is the reading the request was made from, `after` a reading from a
     poll whose reads were sent after the request; each one's polled_at is when
-    its reads were sent, not when the answer came. `up` is the port's link, not
-    its power, so a link seen down counts only where it was up before.
+    its reads were sent and answered_at when the answer came. `up` is the
+    port's link, not its power, so a link seen down counts only where it was up
+    before.
 
     What is seen is a link that went down or came up, which a link bouncing by
     itself in the same few minutes shows in the same way: the caller says what
     was seen, not that the request did it.
 
-    sure is True for a time the switch reports (the link came up, or a device
-    reconnected, after the request), and for a change from `before` when that
-    reading was taken within FRESH_BEFORE_SECONDS of the request. A change from
-    an older reading may have happened before the request, so it is not sure.
+    Nothing counts when the port's own uptime or connect time shows its link
+    has been up since before the request. sure is True only for a time the
+    switch reports that falls more than UPTIME_SLACK_SECONDS after the request
+    (the link came up, or a device reconnected). A change from `before` (the
+    link down, the power off, the link-down counter higher) is never sure: the
+    figures in `before` can be up to that margin old, so the change may have
+    come just before the request.
     """
     if after.get("polled_at", 0) <= sent_at:
+        return "", False
+    if _up_since_before(after, sent_at):
         return "", False
     after_at = after.get("polled_at", 0)
     b_con, a_con = before.get("connected_at"), after.get("connected_at")
@@ -312,14 +336,13 @@ def drop_evidence(before, after, sent_at):
     for mac in (before.get("clients") or {}):
         if _began_after((after.get("clients") or {}).get(mac), after_at, sent_at):
             return "the device on the port reconnected after the request", True
-    fresh = is_fresh(before, sent_at)
     if before.get("up") is True and after.get("up") is False:
-        return "the port's link was down", fresh
+        return "the port's link was down", False
     if before.get("poe_enable") is True and after.get("poe_enable") is False:
-        return "the port was not supplying power", fresh
+        return "the port was not supplying power", False
     b_ldc, a_ldc = before.get("link_down_count"), after.get("link_down_count")
     if b_ldc is not None and a_ldc is not None and a_ldc > b_ldc:
-        return "the switch counted the link going down", fresh
+        return "the switch counted the link going down", False
     return "", False
 
 

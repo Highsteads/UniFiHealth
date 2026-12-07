@@ -21,10 +21,15 @@
 #   lose power and come back. One request per port in five minutes, four a day.
 #   The action reuses the poll's session and sends nothing while the
 #   controller refuses sign-ins or is not answering. A refused request counts
-#   toward the five-minute wait. Proof of a drop must come after the request:
-#   a link seen down only where it was up before, a connect time or uptime that
-#   began after it; a change measured from a reading over 30 s older than the
-#   request is reported as "may have", and a check with no answer since the
+#   toward the five-minute wait. Proof of a drop is a time the switch itself
+#   reports: the port's connect time, its link uptime or a device's uptime
+#   showing the link came back more than about 30 s after the request (the
+#   controller's figures can be that old, and its clock that far out). A link
+#   seen down where it was up before, the power off or the link-down counter
+#   higher is only "may have", because the reading before can be that old too;
+#   it counts for nothing when the port's uptime or connect time shows its link
+#   has been up since before the request. So a device that comes back within
+#   about 30 s reads "may have lost power". A check with no answer since the
 #   request says it could not check. Nothing signs in during the wait after a
 #   refused sign-in: the session asks before every sign-in (unifi_api 1.6
 #   sign_in_allowed), and the access point actions, Set Access Point Transmit Power, the
@@ -39,9 +44,13 @@
 #   read arms the wait too; a request that never reached the controller is
 #   "not sent" (not counted, not watched); a watch is dropped only if it is
 #   still the same request's. Just before sending, the action reads that one
-#   device once on the open session (never a sign-in, 5 s), so its "before"
-#   is seconds old and a link-down seen after the request is proof; if the
-#   read fails the poll's reading stands in.
+#   device once on the open session (never a sign-in, 5 s), to refuse a port
+#   that has gone down since the last check and to start the watch from the
+#   port as it is now; if the read fails the poll's reading stands in.
+#   Third review: one sign-in at a time per controller (unifi_api 1.6), so
+#   two threads that meet a 401 together sign in once; a sign-in that fails
+#   without a refusal before or after a 401 makes the request "not sent"; the
+#   poll clears the wait and arms it under one lock.
 #
 # v0.10.1 (26-11-2026): A FAILED TEST ON AN UNUSED INTERNET PORT IS NOT THE
 #   LINE'S RESULT. A gateway with two internet ports tests both in one run,
@@ -206,6 +215,7 @@
 import indigo
 import json
 import re
+import threading
 import os as _os
 import sys as _sys
 
@@ -581,6 +591,12 @@ def ap_model_name(code):
 
 
 class Plugin(indigo.PluginBase):
+    # v0.11.0: one plugin instance runs, so class-level locks are its own.
+    # _session_lock: making a controller session. _hold_lock: arming and
+    # clearing the sign-in wait. Taken in that order, never the reverse.
+    _session_lock = threading.RLock()
+    _hold_lock = threading.RLock()
+
 
     def __init__(self, pluginId, pluginDisplayName, pluginVersion, pluginPrefs):
         super().__init__(pluginId, pluginDisplayName, pluginVersion, pluginPrefs)
@@ -910,21 +926,26 @@ class Plugin(indigo.PluginBase):
 
     def _session_for(self, device):
         cache = self.controllers[device.id]
-        if cache["session"] is None:
-            if self._hold_left(cache):
-                raise UniFiSignInHeld()
-            host, user, pw, port, verify = self._resolve_creds(device)
-            if not host or not user or not pw:
-                raise UniFiError("no credentials — set UNIFI_* in IndigoSecrets.py or the controller device")
-            session = UniFiSession(host, user, pw, port=port, verify=verify, logger=self.logger,
-                                   read_timeout=CONTROLLER_READ_TIMEOUT)
-            # v0.11.0: the session asks before every sign-in, including the one
-            # after a 401 in the middle of a poll, so nothing signs in while a
-            # refused sign-in is being waited out (see _login_refused).
-            session.sign_in_allowed = lambda: not self._hold_left(cache)
-            cache["session"] = session
-            session.login()
-        return cache["session"]
+        # v0.11.0: one thread at a time makes a session. The poll and an action
+        # that both find none would otherwise both sign in.
+        with self._session_lock:
+            if cache["session"] is None:
+                if self._hold_left(cache):
+                    raise UniFiSignInHeld()
+                host, user, pw, port, verify = self._resolve_creds(device)
+                if not host or not user or not pw:
+                    raise UniFiError("no credentials — set UNIFI_* in IndigoSecrets.py or the controller device")
+                session = UniFiSession(host, user, pw, port=port, verify=verify, logger=self.logger,
+                                       read_timeout=CONTROLLER_READ_TIMEOUT)
+                # v0.11.0: the session asks before every sign-in, including the
+                # one after a 401 in the middle of a poll, so nothing signs in
+                # while a refused sign-in is being waited out, and it arms that
+                # wait itself, before any other thread can try (_arm_hold).
+                session.sign_in_allowed = lambda: not self._hold_left(cache)
+                session.on_refused = lambda err: self._arm_hold(cache)
+                cache["session"] = session
+                session.login()
+            return cache["session"]
 
     def _hold_left(self, cache):
         """'' when sign-ins may be tried, else the wait left, in words."""
@@ -973,16 +994,19 @@ class Plugin(indigo.PluginBase):
                 return
             self._poll_failed(device, cache, err)
             return
-        if cache.get("hold_armed_at", 0) >= started:
-            # v0.11.0: an action's sign-in was refused while these reads were
-            # out. The wait it armed stands; clearing it here would let the
-            # next sign-in through at once.
-            return
+        # v0.11.0: an action's sign-in refused while these reads were out
+        # armed a wait that must stand; clearing it would let the next sign-in
+        # through at once. Checked and cleared under the hold lock, so a wait
+        # armed between the two cannot be lost.
+        with self._hold_lock:
+            if cache.get("hold_armed_at", 0) >= started:
+                return
+            accepted_again = bool(cache.get("refusals"))
+            cache["refusals"] = 0
+            cache["login_hold_until"] = 0
         cache["poll_ok"] = True
-        if cache.get("refusals"):
+        if accepted_again:
             self.logger.info(f"{device.name}: the controller accepted the sign-in again")
-        cache["refusals"] = 0
-        cache["login_hold_until"] = 0
         # v0.9.1: the time of this answer. Wi-Fi evidence carries it, so a
         # client row is dated by the poll it came from, never by whoever
         # happens to read it later (the geofence fast path).
@@ -1076,10 +1100,9 @@ class Plugin(indigo.PluginBase):
         if cache.get("session"):
             cache["session"].close()
             cache["session"] = None
-        cache["refusals"] = cache.get("refusals", 0) + 1
-        wait = login_hold_seconds(cache["refusals"])
-        cache["hold_armed_at"] = self._now()
-        cache["login_hold_until"] = cache["hold_armed_at"] + wait
+        if not getattr(err, "hold_armed", False):
+            self._arm_hold(cache)       # the session did not arm it already
+        wait = cache["login_hold_until"] - cache["hold_armed_at"]
         was_connected = (device.states.get("status") == "Connected")
         self.logger.warning(
             f"{device.name}: {err}. Check UNIFI_USERNAME and UNIFI_PASSWORD in "
@@ -1092,6 +1115,15 @@ class Plugin(indigo.PluginBase):
         if was_connected:
             self._pushover("ctrl:" + str(device.id), "WiFi Health",
                            "The UniFi controller refused the sign-in. Its password may have changed.")
+
+    def _arm_hold(self, cache):
+        """Count a refused sign-in and start the wait (v0.9.2 back-off). Under
+        the hold lock, so a poll clearing the wait cannot interleave."""
+        with self._hold_lock:
+            cache["refusals"] = cache.get("refusals", 0) + 1
+            cache["hold_armed_at"] = self._now()
+            cache["login_hold_until"] = (cache["hold_armed_at"]
+                                         + login_hold_seconds(cache["refusals"]))
 
     def _poll_failed(self, device, cache, err):
         """A check of this controller failed. A controller showing Connected
@@ -2081,19 +2113,21 @@ class Plugin(indigo.PluginBase):
             return
         self.poe_checks[key] = {"controller_id": controller_id, "mac": mac, "port": idx,
                                 "where": where, "sent_at": sent_at, "before": before,
-                                "dropped": "", "maybe": "", "seen_poll": False}
+                                "dropped": "", "maybe": "", "seen_poll": False, "back": True}
         self.next_update = min(self.next_update, sent_at + POE_FIRST_LOOK_SECONDS)
 
     def _poe_before(self, session, cache, row, mac, idx, clients):
         """The port as it is just before the request, or the reason (a str) it
         must not be sent after all.
 
-        v0.11.0: one fresh read of this device on the open session, dated by
-        when it was sent, so a link-down counter or a link that went down
-        after the request is proof and not just "may have" (a camera relinks
-        in well under the 30 s a time-based proof needs). The read never
-        signs in and is tried once; if it fails or does not list the port,
-        the poll's reading stands in, as before. The caller has already
+        v0.11.0: one fresh read of this device on the open session, so a port
+        that has gone down or lost its power since the last check is refused
+        before anything is sent, and the watch starts from the port as it is
+        now. It is dated by when it was sent and when it answered. A change
+        from it is still only "may have" (its figures can be up to about 30 s
+        old), so proof comes from the port's own times in a later poll. The
+        read never signs in and is tried once; if it fails or does not list
+        the port, the poll's reading stands in. The caller has already
         refused a held, closed or unanswering controller."""
         read_from = self._now()
         fresh = None
@@ -2106,9 +2140,10 @@ class Plugin(indigo.PluginBase):
             reason = poe_ports.power_cycle_refusal(fresh, idx)
             if reason:
                 return reason
-            return poe_ports.port_snapshot(fresh, idx, clients, read_from)
-        return poe_ports.port_snapshot(row, idx, clients,
-                                       cache.get("poll_started", cache.get("poll_epoch", read_from)))
+            return poe_ports.port_snapshot(fresh, idx, clients, read_from, self._now())
+        polled = cache.get("poll_started", cache.get("poll_epoch", read_from))
+        return poe_ports.port_snapshot(row, idx, clients, polled,
+                                       cache.get("poll_epoch", polled))
 
     def _check_poe_cycles(self):
         """After each poll: say whether each watched port lost power and came
@@ -2132,12 +2167,14 @@ class Plugin(indigo.PluginBase):
                     rec["seen_poll"] = True
                     row = (cache.get("devices_by_mac") or {}).get(rec["mac"])
                     clients = list((cache.get("clients_by_mac") or {}).values())
-                    after = poe_ports.port_snapshot(row, rec["port"], clients, cache["poll_started"])
+                    after = poe_ports.port_snapshot(row, rec["port"], clients, cache["poll_started"],
+                                                    cache.get("poll_epoch", cache["poll_started"]))
                     words, sure = poe_ports.drop_evidence(rec["before"], after, rec["sent_at"])
                     if words and sure and not rec["dropped"]:
                         rec["dropped"] = words
                     elif words and not rec["maybe"]:
                         rec["maybe"] = words
+                    rec["back"] = poe_ports.is_back(after)
                     if rec["dropped"] and poe_ports.is_back(after):
                         self.logger.info(f"Power Cycle PoE Port: {port_words} lost power and came "
                                          f"back ({rec['dropped']}).")
@@ -2152,11 +2189,14 @@ class Plugin(indigo.PluginBase):
                     self.logger.warning(f"Power Cycle PoE Port: {port_words} lost power, and "
                                         f"has not come back in the {span} since.")
                 elif rec["maybe"]:
+                    still = ("" if rec.get("back", True) else
+                             " The port had not come back by the last check.")
                     self.logger.warning(f"Power Cycle PoE Port: {port_words} may have lost "
-                                        f"power ({rec['maybe']}), but the plugin's last reading "
-                                        f"before the request was too old to tell whether that "
-                                        f"came before the request or after it. If the device "
-                                        f"is still stuck, run the action again.")
+                                        f"power ({rec['maybe']}), but the switch's figures can "
+                                        f"be about {poe_ports.UPTIME_SLACK_SECONDS} seconds "
+                                        f"old, so nothing it reports shows whether that came "
+                                        f"after the request or just before it.{still} If the "
+                                        f"device is still stuck, run the action again.")
                 elif not rec["seen_poll"]:
                     self.logger.warning(f"Power Cycle PoE Port: the plugin could not check "
                                         f"whether port {rec['port']} on {rec['where']} lost "

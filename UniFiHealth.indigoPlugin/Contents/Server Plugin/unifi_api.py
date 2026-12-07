@@ -9,6 +9,11 @@
 # Date:        07-12-2026
 # Version:     1.6
 #
+# v1.6 (07-12-2026, third review): one sign-in at a time (a lock in login());
+#   a thread that waited uses the session the first one got; a refusal arms
+#   the caller's wait (on_refused) before the lock is let go; a new session is
+#   put in place only once signed in; a command whose sign-in fails without a
+#   refusal (502, timeout) is "not sent".
 # v1.6 (07-12-2026, before the third review): get_device_now -- one device's
 #   row on the open session, never a sign-in, short timeout; the PoE action
 #   reads it just before sending, so its "before" is seconds old.
@@ -43,6 +48,8 @@
 # (https://github.com/FlyingDiver/Indigo-miniUniFi), and informed by kw123's
 # MIT-licensed unifi plugin (Protect / Cloud Key handling). Endpoints validated
 # against a UniFi OS 4 / Network 9 UDR on 30-May-2026.
+
+import threading
 
 import requests
 import urllib3
@@ -127,6 +134,13 @@ class UniFiSession:
         self.base     = None
         # v1.6: None, or a callable answering False while sign-ins must wait.
         self.sign_in_allowed = None
+        # v1.6: None, or a callable given the UniFiLoginRefused, called inside
+        # the sign-in lock so the caller's wait is armed before any other
+        # thread waiting for the lock can try.
+        self.on_refused = None
+        # v1.6: one sign-in at a time. The poll and an action can meet a 401
+        # together; the second to get the lock uses the first one's session.
+        self._sign_in_lock = threading.Lock()
 
     def _log(self, message, level="debug"):
         if self.logger:
@@ -156,24 +170,42 @@ class UniFiSession:
         return f"{self.base}{self._prefix}/s/{site}/{path}"
 
     # ── login ──────────────────────────────────────────────────────────────
-    def login(self):
-        """Every sign-in in this module comes through here, so the caller's
-        sign_in_allowed is asked before anything is sent."""
-        if self.sign_in_allowed is not None and not self.sign_in_allowed():
-            raise UniFiSignInHeld()
-        return self._sign_in()
+    def login(self, replacing=None):
+        """Every sign-in in this module comes through here, one at a time.
+
+        replacing is the HTTP session the caller used and found expired (a
+        401), or None when it had none. If, by the time this thread has the
+        lock, another thread has already put a different session in place,
+        that one is used and nothing is sent. Otherwise the caller's
+        sign_in_allowed is asked, and a refusal is handed to on_refused before
+        the lock is let go, so a thread that waited sees the wait armed."""
+        with self._sign_in_lock:
+            current = self.session
+            if current is not None and current is not replacing:
+                return True             # signed in by another thread meanwhile
+            if self.sign_in_allowed is not None and not self.sign_in_allowed():
+                raise UniFiSignInHeld()
+            try:
+                return self._sign_in()
+            except UniFiLoginRefused as err:
+                if self.on_refused is not None:
+                    self.on_refused(err)
+                    err.hold_armed = True
+                raise
 
     def _sign_in(self):
         if self.unifi_os is None:
             self.detect()
         # UniFi OS always serves on 443 via its proxy; legacy uses the given port.
         self.base = f"https://{self.host}" if self.unifi_os else f"https://{self.host}:{self.port}"
-        self.session = requests.Session()
-        self.session.verify = self.verify
+        # v1.6: the new session is put in place only once it is signed in, so
+        # a failed sign-in never leaves an unsigned session for others to use.
+        http = requests.Session()
+        http.verify = self.verify
         headers = {"Accept": "application/json", "Content-Type": "application/json", "referer": "/login"}
         body = {"username": self.username, "password": self.password, "strict": True}
         try:
-            r = self.session.post(self._login_url(), json=body, headers=headers, timeout=self.timeout)
+            r = http.post(self._login_url(), json=body, headers=headers, timeout=self.timeout)
         except Exception as err:
             raise UniFiError(f"login connection error: {err}")
         if r.status_code in LOGIN_REFUSED_CODES:
@@ -182,9 +214,28 @@ class UniFiSession:
             raise UniFiError(f"login failed: HTTP {r.status_code}")
         csrf = r.headers.get("x-csrf-token") or r.headers.get("X-CSRF-Token")
         if csrf:
-            self.session.headers["X-CSRF-Token"] = csrf
+            http.headers["X-CSRF-Token"] = csrf
+        self.session = http
         self._log("login OK")
         return True
+
+    def _http(self):
+        """The signed-in HTTP session, signing in first if there is none."""
+        http = self.session
+        if http is None:
+            self.login()
+            http = self.session
+        if http is None:
+            raise UniFiError("the connection to the controller was closed")
+        return http
+
+    def _http_after_401(self, used):
+        """A session to send again with, after `used` answered 401."""
+        self.login(replacing=used)
+        http = self.session
+        if http is None:
+            raise UniFiError("the connection to the controller was closed")
+        return http
 
     def _read_timeouts(self):
         """(connect, read) for a GET: connecting gives up as before, the answer
@@ -193,23 +244,19 @@ class UniFiSession:
 
     # ── raw GET (re-login once on 401) ─────────────────────────────────────
     def _get(self, path, site="default"):
-        if self.session is None:
-            self.login()
+        http = self._http()
         url = self._api(path, site)
-        r = self.session.get(url, timeout=self._read_timeouts())
+        r = http.get(url, timeout=self._read_timeouts())
         if r.status_code == 401:
             self._log("session expired (401) — re-login")
-            self.login()
-            r = self.session.get(url, timeout=self._read_timeouts())
+            r = self._http_after_401(http).get(url, timeout=self._read_timeouts())
         if r.status_code != 200:
             raise UniFiError(f"GET {path} -> HTTP {r.status_code}")
         return r.json().get("data", [])
 
     # ── read endpoints ─────────────────────────────────────────────────────
     def get_sites(self):
-        if self.session is None:
-            self.login()
-        r = self.session.get(f"{self.base}{self._prefix}/self/sites", timeout=self._read_timeouts())
+        r = self._http().get(f"{self.base}{self._prefix}/self/sites", timeout=self._read_timeouts())
         if r.status_code != 200:
             raise UniFiError(f"get_sites -> HTTP {r.status_code}")
         return r.json().get("data", [])
@@ -238,16 +285,14 @@ class UniFiSession:
         only a UniFi OS console has: a legacy controller, or one without the
         endpoint, gives an empty list.
         """
-        if self.session is None:
-            self.login()
+        http = self._http()
         if not self.unifi_os:
             return []
         url = f"{self.base}/proxy/network/v2/api/site/{site}/speedtest"
-        r = self.session.get(url, timeout=self._read_timeouts())
+        r = http.get(url, timeout=self._read_timeouts())
         if r.status_code == 401:
             self._log("session expired (401) — re-login")
-            self.login()
-            r = self.session.get(url, timeout=self._read_timeouts())
+            r = self._http_after_401(http).get(url, timeout=self._read_timeouts())
         if r.status_code != 200:
             return []
         try:
@@ -304,17 +349,28 @@ class UniFiSession:
         sign_in=False: a session someone else has closed is not signed in
         again; UniFiNotSent is raised instead and nothing is sent."""
         http = self.session             # read once: another thread may close it
-        if http is None:
-            if not sign_in:
-                raise UniFiNotSent("the connection to the controller had been closed")
-            self.login()
-            http = self.session
+        if http is None and not sign_in:
+            raise UniFiNotSent("the connection to the controller had been closed")
         url = f"{self.base}{self._prefix}/s/{site}/cmd/devmgr"
+        try:
+            if http is None:
+                http = self._http()
+        except (UniFiLoginRefused, UniFiSignInHeld):
+            raise
+        except Exception as err:        # nothing is sent until a sign-in works
+            raise UniFiNotSent(f"the sign-in before sending failed ({err})")
         r = http.post(url, json=body, timeout=self.timeout)
         if r.status_code == 401:
+            # A 401 means the command was not acted on, so it may go again,
+            # but only if the sign-in works: a failed one means nothing went.
             self._log("session expired (401) on a command — re-login")
-            self.login()
-            r = self.session.post(url, json=body, timeout=self.timeout)
+            try:
+                http = self._http_after_401(http)
+            except (UniFiLoginRefused, UniFiSignInHeld):
+                raise
+            except Exception as err:
+                raise UniFiNotSent(f"the sign-in after a 401 failed ({err})")
+            r = http.post(url, json=body, timeout=self.timeout)
         return r
 
     @staticmethod
@@ -362,7 +418,8 @@ class UniFiSession:
           "unknown"  -- no answer, or a 5xx: the switch may have acted.
           "not sent" -- nothing reached the controller: the session had been
                         closed (it is never signed in again here), or a 401
-                        needed a sign-in while sign-ins are on hold.
+                        needed a sign-in that was on hold or failed without
+                        being refused (an error status or no answer).
         A refused sign-in raises UniFiLoginRefused, as every call does.
         """
         body = {"cmd": "power-cycle", "mac": mac, "port_idx": int(port_idx)}
@@ -411,15 +468,13 @@ class UniFiSession:
         that AP. Never hand-build a list for this — read the current document,
         edit the copy in place, and send the entire list back.
         """
-        if self.session is None:
-            self.login()
         url = f"{self.base}{self._prefix}/s/{site}/rest/device/{device_id}"
         try:
-            r = self.session.put(url, json=payload, timeout=self.timeout)
+            http = self._http()
+            r = http.put(url, json=payload, timeout=self.timeout)
             if r.status_code == 401:
                 self._log("session expired (401) on PUT — re-login")
-                self.login()
-                r = self.session.put(url, json=payload, timeout=self.timeout)
+                r = self._http_after_401(http).put(url, json=payload, timeout=self.timeout)
         except (UniFiLoginRefused, UniFiSignInHeld):
             raise                       # the caller arms or keeps the sign-in wait
         except Exception as err:
@@ -469,13 +524,11 @@ class UniFiSession:
 
     def get_wlans(self, site="default"):
         """Every WLAN's full config document. This IS editable — see put_wlan."""
-        if self.session is None:
-            self.login()
+        http = self._http()
         url = f"{self.base}{self._prefix}/s/{site}/rest/wlanconf"
-        r = self.session.get(url, timeout=self._read_timeouts())
+        r = http.get(url, timeout=self._read_timeouts())
         if r.status_code == 401:
-            self.login()
-            r = self.session.get(url, timeout=self._read_timeouts())
+            r = self._http_after_401(http).get(url, timeout=self._read_timeouts())
         if r.status_code != 200:
             raise UniFiError(f"GET rest/wlanconf -> HTTP {r.status_code}")
         return r.json().get("data", [])
@@ -502,7 +555,9 @@ class UniFiSession:
 
         url = f"{self.base}{self._prefix}/s/{site}/rest/wlanconf/{wlan_id}"
         try:
-            r = self.session.put(url, json=deltas, timeout=self.timeout)
+            r = self._http().put(url, json=deltas, timeout=self.timeout)
+        except (UniFiLoginRefused, UniFiSignInHeld):
+            raise                       # the caller arms or keeps the sign-in wait
         except Exception as err:
             return False, f"PUT connection error: {err}"
         if r.status_code != 200:
@@ -641,14 +696,13 @@ class UniFiSession:
         entry["tx_power_mode"] = mode
         if mode == "custom":
             entry["tx_power"] = power
-        if self.session is None:
-            self.login()
         url = f"{self.base}{self._prefix}/s/{site}/upd/device/{device_id}"
         try:
-            r = self.session.put(url, json={"radio_table": table}, timeout=self.timeout)
+            http = self._http()
+            r = http.put(url, json={"radio_table": table}, timeout=self.timeout)
             if r.status_code == 401:
-                self.login()
-                r = self.session.put(url, json={"radio_table": table}, timeout=self.timeout)
+                r = self._http_after_401(http).put(url, json={"radio_table": table},
+                                                  timeout=self.timeout)
         except (UniFiLoginRefused, UniFiSignInHeld):
             raise                       # the caller arms or keeps the sign-in wait
         except Exception as err:

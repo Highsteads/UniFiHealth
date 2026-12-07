@@ -257,33 +257,85 @@ def aged(seconds):
     return list(rows.values())
 
 
-def test_a_counter_or_a_new_connect_time_shows_the_drop():
-    before = PP.port_snapshot(switch_row(), 2, list(clients().values()), 1990)   # 10 s old: fresh
+NO_CON = {"last_connection": {}}         # a switch that does not report a connect time
+
+
+def test_a_new_connect_time_is_proof_and_a_change_is_only_may_have():
+    before = PP.port_snapshot(switch_row(), 2, list(clients().values()), 1990)   # 10 s old
     cl = aged(70)
-    assert PP.drop_evidence(before, PP.port_snapshot(snap(), 2, cl, 2060), 2000) == ("", False)
-    assert PP.drop_evidence(before, PP.port_snapshot(snap(link_down_count=1), 2, cl, 2060), 2000) \
-        == ("the switch counted the link going down", True)
+    assert PP.drop_evidence(before, PP.port_snapshot(snap(**NO_CON), 2, cl, 2060), 2000) == ("", False)
     moved = snap(last_connection={"connected": True, "connected_at": 2045.0})
     assert PP.drop_evidence(before, PP.port_snapshot(moved, 2, cl, 2060), 2000) \
         == ("the link came up again after the request", True)
-    assert PP.drop_evidence(before, PP.port_snapshot(snap(up=False), 2, cl, 2060), 2000) \
-        == ("the port's link was down", True)
-    assert PP.drop_evidence(before, PP.port_snapshot(snap(poe_enable=False), 2, cl, 2060), 2000) \
-        == ("the port was not supplying power", True)
-
-
-def test_a_change_from_an_old_reading_is_only_may_have():
-    # The reading the request was made from is 100 s old (polls come once a
-    # minute), so a change seen since may have come before the request.
-    before = PP.port_snapshot(switch_row(), 2, list(clients().values()), 1900)
-    cl = aged(160)
+    # Third review: a change from the reading before is never proof by itself,
+    # however recent that reading, because its figures can be 30 s old.
     for over, words in [({"link_down_count": 1}, "the switch counted the link going down"),
                         ({"up": False}, "the port's link was down"),
                         ({"poe_enable": False}, "the port was not supplying power")]:
-        assert PP.drop_evidence(before, PP.port_snapshot(snap(**over), 2, cl, 2060), 2000) \
+        assert PP.drop_evidence(before, PP.port_snapshot(snap(**over, **NO_CON), 2, cl, 2060), 2000) \
             == (words, False)
-    assert PP.is_fresh({"polled_at": 2000 - PP.FRESH_BEFORE_SECONDS}, 2000)
-    assert not PP.is_fresh({"polled_at": 2000 - PP.FRESH_BEFORE_SECONDS - 1}, 2000)
+
+
+def test_a_change_counts_for_nothing_when_the_link_has_been_up_since_before_the_request():
+    before = PP.port_snapshot(switch_row(), 2, list(clients().values()), 1990)
+    cl = aged(70)
+    # The port's connect time (1000) says its link has been up all along.
+    for over in [{"link_down_count": 1}, {"poe_enable": False}]:
+        assert PP.drop_evidence(before, PP.port_snapshot(snap(**over), 2, cl, 2060), 2000) == ("", False)
+    # A link that is down has no connect time to go by: the change stands.
+    assert PP.drop_evidence(before, PP.port_snapshot(snap(up=False), 2, cl, 2060), 2000) \
+        == ("the port's link was down", False)
+
+
+def test_a_counter_rise_whose_link_came_back_before_the_request_is_not_proof():
+    # The third review's case: before ldc 5, uptime 500 at 1000; the request at
+    # 1003; after ldc 6, uptime 40, polled at 1023. The link came up at 983,
+    # before the request, so the drop the counter shows came before it too.
+    before = PP.port_snapshot(snap(link_down_count=5, uptime=500, **NO_CON), 2, [], 1000)
+    after = PP.port_snapshot(snap(link_down_count=6, uptime=40, **NO_CON), 2, [], 1023)
+    assert PP.drop_evidence(before, after, 1003) == ("", False)
+    assert not PP.drop_evidence(before, after, 1003)[1]
+
+
+def test_a_genuine_cycle_is_still_proof_from_the_ports_uptime():
+    before = PP.port_snapshot(snap(link_down_count=5, uptime=500, **NO_CON), 2, [], 1000)
+    # Reads sent at 1060, answered at 1062: up for 10 s, so it came up after
+    # 1060 - 30 - 10 = 1020, well after the request at 1003.
+    after = PP.port_snapshot(snap(link_down_count=6, uptime=10, **NO_CON), 2, [], 1060, 1062)
+    assert PP.drop_evidence(before, after, 1003) == ("the port's link started again after the request", True)
+    assert PP.is_back(after)
+
+
+def test_the_came_back_before_check_uses_the_answer_time():
+    before = PP.port_snapshot(snap(link_down_count=5, uptime=500, **NO_CON), 2, [], 1000)
+    # Up 25 s. Answered at 1030 the link came up at 1005 at the latest, after
+    # the request at 1003: "may have". Answered at 1027 it was up by 1002 at
+    # the latest, before the request: nothing.
+    later = PP.port_snapshot(snap(link_down_count=6, uptime=25, **NO_CON), 2, [], 1023, 1030)
+    assert PP.drop_evidence(before, later, 1003) == ("the switch counted the link going down", False)
+    sooner = PP.port_snapshot(snap(link_down_count=6, uptime=25, **NO_CON), 2, [], 1023, 1027)
+    assert PP.drop_evidence(before, sooner, 1003) == ("", False)
+    # A connect time is the controller's clock: 30 s of slack before the request.
+    edge = snap(link_down_count=6, last_connection={"connected": True, "connected_at": 973.0})
+    assert PP.drop_evidence(before, PP.port_snapshot(edge, 2, [], 1023), 1003) \
+        == ("the switch counted the link going down", False)
+    gone = snap(link_down_count=6, last_connection={"connected": True, "connected_at": 972.0})
+    assert PP.drop_evidence(before, PP.port_snapshot(gone, 2, [], 1023), 1003) == ("", False)
+
+
+def test_a_connect_time_that_has_not_moved_is_not_proof():
+    # A switch clock running fast: the reading before already says 2040, after
+    # the request at 2000. The same time again afterwards shows nothing new.
+    con = {"last_connection": {"connected": True, "connected_at": 2040.0}}
+    before = PP.port_snapshot(snap(**con), 2, [], 1990)
+    assert PP.drop_evidence(before, PP.port_snapshot(snap(**con), 2, [], 2060), 2000) == ("", False)
+    newer = {"last_connection": {"connected": True, "connected_at": 2041.0}}
+    assert PP.drop_evidence(before, PP.port_snapshot(snap(**newer), 2, [], 2060), 2000)[1] is True
+
+
+def test_an_answer_time_defaults_to_when_the_reads_went_out():
+    assert PP.port_snapshot(switch_row(), 2, [], 1990)["answered_at"] == 1990.0
+    assert PP.port_snapshot(switch_row(), 2, [], 1990, 1995)["answered_at"] == 1995.0
 
 
 def test_a_link_already_down_is_not_a_drop():
@@ -306,11 +358,10 @@ def test_a_time_from_before_the_request_is_not_proof():
     assert PP.drop_evidence(before, PP.port_snapshot(past, 2, aged(160), 2060), 2000)[1] is True
     # Reads sent at 2060: an uptime must be under 60 - 30 = 30 s to have
     # provably begun after the request.
-    assert PP.drop_evidence(before, PP.port_snapshot(snap(uptime=95), 2, aged(160), 2060), 2000) \
-        == ("", False)
-    assert PP.drop_evidence(before, PP.port_snapshot(snap(uptime=30), 2, aged(160), 2060), 2000) \
-        == ("", False)
-    assert PP.drop_evidence(before, PP.port_snapshot(snap(uptime=29), 2, aged(160), 2060), 2000) \
+    for up in (95, 30):
+        assert PP.drop_evidence(before, PP.port_snapshot(snap(uptime=up, **NO_CON), 2, aged(160), 2060),
+                                2000) == ("", False)
+    assert PP.drop_evidence(before, PP.port_snapshot(snap(uptime=29, **NO_CON), 2, aged(160), 2060), 2000) \
         == ("the port's link started again after the request", True)
 
 
@@ -320,8 +371,12 @@ def test_a_reconnected_client_shows_the_drop_and_a_reading_from_before_shows_not
     later = copy.deepcopy(clients())
     later[HUB_MAC]["uptime"] = 20                       # started again, after the request
     later[CAM_MAC]["uptime"] = 400000 + 70              # kept counting
-    after = PP.port_snapshot(switch_row(), 2, list(later.values()), 2060)
+    after = PP.port_snapshot(snap(**NO_CON), 2, list(later.values()), 2060)
     assert PP.drop_evidence(before, after, 2000) == ("the device on the port reconnected after the request", True)
+    # The same reconnect on a port whose link has been up since 1000 is the
+    # device restarting by itself, not the port losing power.
+    beside = PP.port_snapshot(switch_row(), 2, list(later.values()), 2060)
+    assert PP.drop_evidence(before, beside, 2000) == ("", False)
     stale = PP.port_snapshot(snap(link_down_count=9), 2, cl, 1995)
     assert PP.drop_evidence(before, stale, 2000) == ("", False)
 
@@ -369,7 +424,7 @@ def api_session(*answers):
     s.session.post = MagicMock(side_effect=list(answers))
     s.logins = 0
 
-    def _login():
+    def _login(replacing=None):
         s.logins += 1
     s.login = _login
     return s
@@ -416,7 +471,7 @@ def test_a_401_signs_in_once_and_sends_once_more():
 def test_a_refused_sign_in_is_raised_not_swallowed():
     s = api_session(Resp(401, {}))
 
-    def refused():
+    def refused(replacing=None):
         raise API.UniFiLoginRefused(429)
     s.login = refused
     with pytest.raises(API.UniFiLoginRefused):
@@ -538,18 +593,55 @@ def test_seen_off_then_back_is_one_info_line(monkeypatch):
     p, session, clock, made = setup(monkeypatch)
     act(p)
     poll(p, clock, 20, up=False, poe_enable=False)
-    assert (SW_MAC, 2) in p.poe_checks
-    poll(p, clock, 60, up=True, poe_enable=True)
+    assert p.poe_checks[(SW_MAC, 2)]["maybe"] == "the port's link was down"
+    assert not p.poe_checks[(SW_MAC, 2)]["dropped"]
+    # Back with a connect time the switch puts 50 s after the request.
+    poll(p, clock, 60, up=True, poe_enable=True,
+         last_connection={"connected": True, "connected_at": 2050.0})
     assert lines(p.logger.info)[-1] == ("Power Cycle PoE Port: Port 2 on Server Room US-24 lost "
-                                        "power and came back (the port's link was down).")
+                                        "power and came back (the link came up again after the "
+                                        "request).")
     assert not p.poe_checks
 
 
-def test_a_counter_seen_after_the_drop_is_enough(monkeypatch):
+def test_a_counter_alone_is_only_may_have(monkeypatch):
     p, session, clock, made = setup(monkeypatch)
     act(p)
-    poll(p, clock, 70, link_down_count=1)
-    assert "lost power and came back (the switch counted the link going down)" in lines(p.logger.info)[-1]
+    poll(p, clock, 70, link_down_count=1, last_connection={})
+    assert len(lines(p.logger.info)) == 1                # only the "asked" line
+    for _ in range(4):
+        poll(p, clock, 60)
+    assert lines(p.logger.warning)[-1] == (
+        "Power Cycle PoE Port: Port 2 on Server Room US-24 may have lost power (the switch "
+        "counted the link going down), but the switch's figures can be about 30 seconds old, "
+        "so nothing it reports shows whether that came after the request or just before it. "
+        "If the device is still stuck, run the action again.")
+
+
+def test_a_counter_rise_on_a_link_up_since_before_the_request_is_no_sign(monkeypatch):
+    # The third review's case at the plugin: the port's uptime says its link
+    # came up before the request, so the counter's drop came before it too.
+    p, session, clock, made = setup(monkeypatch)
+    PP.find_port(p.controllers[CTRL_ID]["devices_by_mac"][SW_MAC], 2).update(
+        link_down_count=5, uptime=500, last_connection={})
+    act(p)
+    poll(p, clock, 20, link_down_count=6, uptime=40)     # up since 1980, the request was at 2000
+    assert not p.poe_checks[(SW_MAC, 2)]["dropped"] and not p.poe_checks[(SW_MAC, 2)]["maybe"]
+    for _ in range(5):
+        poll(p, clock, 60, uptime=40 + 60 * (_ + 1))
+    assert lines(p.logger.warning)[-1].startswith("Power Cycle PoE Port: no sign that port 2")
+    assert not any("lost power and came back" in x for x in lines(p.logger.info))
+
+
+def test_a_genuine_cycle_is_proved_by_the_ports_uptime(monkeypatch):
+    p, session, clock, made = setup(monkeypatch)
+    PP.find_port(p.controllers[CTRL_ID]["devices_by_mac"][SW_MAC], 2).update(
+        link_down_count=5, uptime=500, last_connection={})
+    act(p)
+    poll(p, clock, 60, link_down_count=6, uptime=10)     # up at 2050, at 2020 at the earliest
+    assert lines(p.logger.info)[-1] == ("Power Cycle PoE Port: Port 2 on Server Room US-24 lost "
+                                        "power and came back (the port's link started again after "
+                                        "the request).")
 
 
 def test_no_sign_in_five_minutes_is_a_warning_that_says_why(monkeypatch):
@@ -565,10 +657,27 @@ def test_no_sign_in_five_minutes_is_a_warning_that_says_why(monkeypatch):
 
 
 def test_off_and_not_back_is_a_warning(monkeypatch):
+    # Seen down and unpowered after the request, and still so at the end: only
+    # "may have", since the reading before can be 30 s old, but it says the
+    # port had not come back.
     p, session, clock, made = setup(monkeypatch)
     act(p)
     poll(p, clock, 30, up=False, poe_enable=False)
     for _ in range(5):
+        poll(p, clock, 60)
+    assert lines(p.logger.warning)[-1] == (
+        "Power Cycle PoE Port: Port 2 on Server Room US-24 may have lost power (the port's "
+        "link was down), but the switch's figures can be about 30 seconds old, so nothing it "
+        "reports shows whether that came after the request or just before it. The port had "
+        "not come back by the last check. If the device is still stuck, run the action again.")
+
+
+def test_proved_off_and_not_back_is_a_warning(monkeypatch):
+    p, session, clock, made = setup(monkeypatch)
+    act(p)
+    # The link came up after the request (connect time 2045) without its power.
+    poll(p, clock, 60, poe_enable=False, last_connection={"connected": True, "connected_at": 2045.0})
+    for _ in range(4):
         poll(p, clock, 60)
     assert lines(p.logger.warning)[-1] == ("Power Cycle PoE Port: Port 2 on Server Room US-24 lost "
                                            "power, and has not come back in the 5 minutes since.")
@@ -665,14 +774,14 @@ def test_a_reading_older_than_the_request_is_never_used(monkeypatch):
 def test_a_drop_seen_against_an_old_reading_is_reported_as_may_have(monkeypatch):
     p, session, clock, made = setup(monkeypatch, poll_epoch=1900.0, poll_started=1900.0)  # 100 s old
     act(p)
-    poll(p, clock, 60, link_down_count=1)
+    poll(p, clock, 60, link_down_count=1, last_connection={})
     assert len(lines(p.logger.info)) == 1                # only the "asked" line
     for _ in range(5):
         poll(p, clock, 60)
     warn = lines(p.logger.warning)[-1]
     assert warn.startswith("Power Cycle PoE Port: Port 2 on Server Room US-24 may have lost power "
-                           "(the switch counted the link going down), but the plugin's last "
-                           "reading before the request was too old")
+                           "(the switch counted the link going down), but the switch's figures "
+                           "can be about 30 seconds old")
     assert not p.poe_checks
 
 
@@ -1128,15 +1237,16 @@ def test_the_reading_before_the_request_is_dated_by_when_its_reads_went_out(monk
     p, session, clock, made = setup(monkeypatch, poll_started=1960.0, poll_epoch=1990.0)
     act(p)
     assert p.poe_checks[(SW_MAC, 2)]["before"]["polled_at"] == 1960.0
-    poll(p, clock, 60, link_down_count=1)
+    assert p.poe_checks[(SW_MAC, 2)]["before"]["answered_at"] == 1990.0
+    poll(p, clock, 60, link_down_count=1, last_connection={})
     rec = p.poe_checks[(SW_MAC, 2)]
     assert rec["maybe"] == "the switch counted the link going down" and not rec["dropped"]
 
 
 # ── a fresh read of the device just before the request ─────────────────────
-# A camera relinks in well under the 30 s a time-based proof needs, so the
-# action reads the device once more just before sending; a change from that
-# reading, seconds old, is proof.
+# The action reads the device once more just before sending, to refuse a
+# port that has stopped supplying power. Third review: a change from that
+# reading is still only "may have", because its figures can be 30 s old.
 
 def test_the_fresh_read_is_the_reading_before_and_is_dated_by_its_start(monkeypatch):
     sess = FakeSession()
@@ -1152,17 +1262,19 @@ def test_the_fresh_read_is_the_reading_before_and_is_dated_by_its_start(monkeypa
     rec = p.poe_checks[(SW_MAC, 2)]
     assert sess.fresh_reads == 1
     assert rec["before"]["polled_at"] == 2000.0 and rec["before"]["link_down_count"] == 7
+    assert rec["before"]["answered_at"] == 2002.0
     assert rec["sent_at"] == 2002.0
 
 
-def test_a_counter_rise_after_a_fresh_read_is_sure(monkeypatch):
+def test_a_counter_rise_after_a_fresh_read_is_only_may_have(monkeypatch):
     sess = FakeSession()
     sess.fresh = switch_row()                            # link_down_count 0
     p, session, clock, made = setup(monkeypatch, sess, poll_started=1900.0, poll_epoch=1900.0)
     act(p)
-    poll(p, clock, 60, link_down_count=1)
-    assert lines(p.logger.info)[-1] == ("Power Cycle PoE Port: Port 2 on Server Room US-24 lost "
-                                        "power and came back (the switch counted the link going down).")
+    poll(p, clock, 60, link_down_count=1, last_connection={})
+    rec = p.poe_checks[(SW_MAC, 2)]
+    assert rec["maybe"] == "the switch counted the link going down" and not rec["dropped"]
+    assert len(lines(p.logger.info)) == 1                # only the "asked" line
 
 
 @pytest.mark.parametrize("failure", [
@@ -1181,7 +1293,7 @@ def test_a_failed_fresh_read_falls_back_once_without_signing_in(monkeypatch, fai
     assert rec["before"]["polled_at"] == 1900.0          # the poll's reading
     assert sess.fresh_reads == 1 and sess.asks == [(SW_MAC, 2)]
     assert sess.logins == 0 and made == []
-    poll(p, clock, 60, link_down_count=1)
+    poll(p, clock, 60, link_down_count=1, last_connection={})
     assert p.poe_checks[(SW_MAC, 2)]["maybe"] == "the switch counted the link going down"
 
 
@@ -1247,3 +1359,195 @@ def test_the_fresh_read_never_signs_in():
     s5 = counted_session(GetOnly(Resp(200, ValueError("html"))))
     assert s5.get_device_now(SW_MAC) is None
     assert s.sign_ins == s2.sign_ins == s3.sign_ins == s4.sign_ins == s5.sign_ins == 0
+
+
+# ── third review ────────────────────────────────────────────────────────────
+
+def signing_api(*answers, sign_in):
+    """A real session whose command POSTs answer as given and whose sign-in
+    runs `sign_in` (counted) in place of the network."""
+    s = API.UniFiSession("host", "u", "p")
+    s.unifi_os = True
+    s.base = "https://host"
+    first = MagicMock()
+    first.post = MagicMock(side_effect=list(answers))
+    s.session = first
+    s.sign_ins = 0
+
+    def _sign_in():
+        s.sign_ins += 1
+        return sign_in(s)
+    s._sign_in = _sign_in
+    return s
+
+
+@pytest.mark.parametrize("failure", [
+    API.UniFiError("login failed: HTTP 502"),
+    API.UniFiError("login connection error: read timed out"),
+    TimeoutError("read timed out"),
+])
+def test_a_sign_in_that_fails_after_a_401_is_not_sent(failure):
+    def fails(_s):
+        raise failure
+    s = signing_api(Resp(401, {}), sign_in=fails)
+    outcome, detail = s.power_cycle_port(SW_MAC, 2)
+    assert outcome == "not sent"
+    assert detail.startswith("the sign-in after a 401 failed (") and str(failure) in detail
+    assert s.sign_ins == 1 and s.session.post.call_count == 1      # sent once, the 401
+
+
+def test_a_sign_in_that_fails_after_a_401_is_not_counted_or_watched(monkeypatch):
+    def fails(_s):
+        raise API.UniFiError("login failed: HTTP 502")
+    api = signing_api(Resp(401, {}), sign_in=fails)
+    p, session, clock, made = setup(monkeypatch, api)
+    act(p)
+    assert lines(p.logger.error) == [
+        "Power Cycle PoE Port: port 2 on Server Room US-24 was not power-cycled, because nothing "
+        "reached the controller (the sign-in after a 401 failed (login failed: HTTP 502))."]
+    assert not p.poe_checks and not p.poe_refused_at
+    assert p.poe_requests.get((SW_MAC, 2)) == []
+    assert not p.controllers[CTRL_ID].get("refusals")
+
+
+def test_two_threads_that_meet_a_401_together_sign_in_once():
+    import threading as _t
+    import time as _time
+    gate = _t.Barrier(2)
+
+    def slow_sign_in(s):
+        _time.sleep(0.2)                                 # the other thread arrives meanwhile
+        fresh = MagicMock()
+        fresh.post = MagicMock(return_value=Resp(200, {"meta": {"rc": "ok"}}))
+        fresh.get = MagicMock(return_value=Resp(200, {"data": []}))
+        s.session = fresh
+        return True
+    s = signing_api(sign_in=slow_sign_in)
+    s.session.post = MagicMock(return_value=Resp(401, {}))
+    s.session.get = MagicMock(return_value=Resp(401, {}))
+    results = []
+
+    def run(call):
+        gate.wait()
+        results.append(call())
+    threads = [_t.Thread(target=run, args=(lambda: s.power_cycle_port(SW_MAC, 2),)),
+               _t.Thread(target=run, args=(lambda: s.get_clients(),))]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(5)
+    assert s.sign_ins == 1
+    assert ("accepted", "ok") in results and [] in results
+
+
+def test_a_thread_that_waited_for_a_refused_sign_in_does_not_try_again():
+    import threading as _t
+    import time as _time
+    held = {"armed": False}
+
+    def refused(s):
+        _time.sleep(0.2)
+        raise API.UniFiLoginRefused(429)
+    s = signing_api(sign_in=refused)
+    s.session = None
+    s.sign_in_allowed = lambda: not held["armed"]
+    s.on_refused = lambda err: held.update(armed=True)
+    errors = []
+
+    def run():
+        try:
+            s.login()
+        except API.UniFiError as err:
+            errors.append(type(err).__name__)
+    threads = [_t.Thread(target=run) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(5)
+    assert s.sign_ins == 1
+    assert sorted(errors) == ["UniFiLoginRefused", "UniFiSignInHeld"]
+
+
+def test_two_threads_asking_for_a_session_make_one(monkeypatch):
+    import threading as _t
+    import time as _time
+    p, session, clock, made = setup(monkeypatch)
+    cache = p.controllers[CTRL_ID]
+    cache["session"] = None
+    built = []
+
+    class Slow(API.UniFiSession):
+        def _sign_in(self):
+            built.append(self)
+            _time.sleep(0.2)
+            self.session = MagicMock()
+            return True
+    del p._session_for                                   # the plugin's own, not setup's stand-in
+
+    def slow_creds(dev):                                 # both threads pass the "no session" check
+        _time.sleep(0.1)
+        return ("host", "u", "p", 443, False)
+    p._resolve_creds = slow_creds
+    monkeypatch.setattr(MOD, "UniFiSession", Slow)
+    dev = types.SimpleNamespace(id=CTRL_ID)
+    gate = _t.Barrier(2)
+    got = []
+
+    def run():
+        gate.wait()
+        got.append(p._session_for(dev))
+    threads = [_t.Thread(target=run) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(5)
+    assert len(built) == 1 and len(got) == 2 and got[0] is got[1]
+
+
+def test_the_plugin_dates_a_poll_by_its_answer_for_the_came_back_check(monkeypatch):
+    p, session, clock, made = setup(monkeypatch)
+    port2 = PP.find_port(p.controllers[CTRL_ID]["devices_by_mac"][SW_MAC], 2)
+    port2.update(link_down_count=5, uptime=500, last_connection={})
+    act(p)                                               # sent at 2000
+    cache = p.controllers[CTRL_ID]
+    port2.update(link_down_count=6, uptime=25)
+    cache.update(poll_ok=True, poll_started=2020.0, poll_epoch=2030.0)   # up by 2005 at the latest
+    p._check_poe_cycles()
+    assert p.poe_checks[(SW_MAC, 2)]["maybe"] == "the switch counted the link going down"
+    p.poe_checks[(SW_MAC, 2)]["maybe"] = ""
+    cache.update(poll_epoch=2024.0)                      # up by 1999 at the latest: before
+    p._check_poe_cycles()
+    assert p.poe_checks[(SW_MAC, 2)]["maybe"] == ""
+
+
+class LockWatchedCache(dict):
+    """A controller cache that records whether the hold lock was held each
+    time the wait's figures were written."""
+    WATCHED = ("refusals", "login_hold_until", "hold_armed_at")
+
+    def __init__(self, lock, *a, **k):
+        super().__init__(*a, **k)
+        self.lock = lock
+        self.writes = []
+
+    def __setitem__(self, key, value):
+        if key in self.WATCHED:
+            self.writes.append((key, self.lock._is_owned()))
+        super().__setitem__(key, value)
+
+
+def test_the_poll_clears_the_wait_under_the_hold_lock(monkeypatch):
+    p, session, clock, made = setup(monkeypatch)
+    ctrl = MOD.indigo.devices[CTRL_ID]
+    cache = LockWatchedCache(MOD.Plugin._hold_lock, p.controllers[CTRL_ID])
+    cache.update(refusals=2, login_hold_until=1500.0, hold_armed_at=1200.0)   # an old wait, over
+    p.controllers[CTRL_ID] = cache
+    clock[0] = 2100.0
+    p._session_for = MagicMock(return_value=live_controller())
+    p._poll_controller(ctrl)
+    assert cache["refusals"] == 0 and cache["login_hold_until"] == 0
+    assert cache.writes and all(held for _, held in cache.writes)
+    # And a refusal armed by another thread goes through the same lock.
+    cache.writes.clear()
+    p._arm_hold(cache)
+    assert cache.writes and all(held for _, held in cache.writes)
