@@ -33,6 +33,12 @@
 #   answering. The dialog placeholders carry values the checks refuse. The
 #   version and stored speed test reads no longer swallow a refused sign-in:
 #   it arms the wait at once, and the poll does not then write Connected.
+#   Second review: a poll is dated by when its reads were sent (poll_started),
+#   and only one sent after the request is judged; a poll does not clear a
+#   wait armed while its reads were out (hold_armed_at); the neighbouring-AP
+#   read arms the wait too; a request that never reached the controller is
+#   "not sent" (not counted, not watched); a watch is dropped only if it is
+#   still the same request's.
 #
 # v0.10.1 (26-11-2026): A FAILED TEST ON AN UNUSED INTERNET PORT IS NOT THE
 #   LINE'S RESULT. A gateway with two internet ports tests both in one run,
@@ -942,6 +948,11 @@ class Plugin(indigo.PluginBase):
         # Connected and neither the trigger nor the Pushover ever fired.
         if self._now() < cache.get("login_hold_until", 0):
             return                      # sign-in refused: waiting, see _login_refused
+        # v0.11.0: when this poll's reads were sent. A reading reflects the
+        # controller at some moment after this, so it is what a PoE check
+        # compares with its request, never the time the answer arrived (the
+        # UDR7 can take 26 s to answer).
+        started = self._now()
         try:
             session = self._session_for(device)
             devices = session.get_devices()
@@ -957,6 +968,11 @@ class Plugin(indigo.PluginBase):
                 # so; this is not a controller that stopped answering.
                 return
             self._poll_failed(device, cache, err)
+            return
+        if cache.get("hold_armed_at", 0) >= started:
+            # v0.11.0: an action's sign-in was refused while these reads were
+            # out. The wait it armed stands; clearing it here would let the
+            # next sign-in through at once.
             return
         cache["poll_ok"] = True
         if cache.get("refusals"):
@@ -976,6 +992,10 @@ class Plugin(indigo.PluginBase):
 
         cache["devices_by_mac"] = {d.get("mac"): d for d in devices}
         cache["clients_by_mac"] = {c.get("mac"): c for c in clients}
+        # Set after the rows, so an action on another thread that reads the
+        # new time also has the new rows (an older time with newer rows only
+        # makes its reading look older than it is).
+        cache["poll_started"] = started
 
         # cross-AP 2.4 GHz channel reuse map (for the audit)
         aps = [d for d in devices if _is_access_point(d)]
@@ -1054,7 +1074,8 @@ class Plugin(indigo.PluginBase):
             cache["session"] = None
         cache["refusals"] = cache.get("refusals", 0) + 1
         wait = login_hold_seconds(cache["refusals"])
-        cache["login_hold_until"] = self._now() + wait
+        cache["hold_armed_at"] = self._now()
+        cache["login_hold_until"] = cache["hold_armed_at"] + wait
         was_connected = (device.states.get("status") == "Connected")
         self.logger.warning(
             f"{device.name}: {err}. Check UNIFI_USERNAME and UNIFI_PASSWORD in "
@@ -1257,6 +1278,11 @@ class Plugin(indigo.PluginBase):
         # ── RF neighbourhood (stat/rogueap) — guarded + non-fatal ──
         try:
             rogue = cache["session"].get_rogue_aps()
+        except UniFiLoginRefused as err:
+            self._login_refused(device, cache, err)     # v0.11.0: arm the wait at once
+            rogue = None
+        except UniFiSignInHeld:
+            rogue = None
         except Exception as err:
             self.logger.debug(f"rogueap fetch: {err}")
             rogue = None
@@ -2008,7 +2034,8 @@ class Plugin(indigo.PluginBase):
 
         clients = list((cache.get("clients_by_mac") or {}).values())
         on_it = poe_ports.join_words(poe_ports.clients_on_port(clients, mac, idx))
-        before = poe_ports.port_snapshot(row, idx, clients, cache.get("poll_epoch", now))
+        before = poe_ports.port_snapshot(row, idx, clients,
+                                         cache.get("poll_started", cache.get("poll_epoch", now)))
         try:
             outcome, detail = session.power_cycle_port(mac, idx)
         except UniFiLoginRefused as err:
@@ -2018,6 +2045,10 @@ class Plugin(indigo.PluginBase):
             return
         except Exception as err:
             outcome, detail = "unknown", f"the controller did not answer ({err})"
+        if outcome == "not sent":
+            self.logger.error(f"{title}: port {idx} on {where} was not power-cycled, because "
+                              f"nothing reached the controller ({detail}).")
+            return
         if outcome == "refused":
             self.poe_refused_at[key] = self._now()
             self.logger.error(f"{title}: port {idx} on {where} was not power-cycled, because "
@@ -2054,17 +2085,21 @@ class Plugin(indigo.PluginBase):
             return
         now = self._now()
         for key, rec in list(checks.items()):
+            # A new request for the same port, made on the action thread while
+            # this runs, replaces rec; only this request's record is dropped.
             try:
                 cache = self.controllers.get(rec["controller_id"])
                 if cache is None:
-                    checks.pop(key, None)
+                    self._forget_check(checks, key, rec)
                     continue
                 port_words = f"Port {rec['port']} on {rec['where']}"
-                if cache.get("poll_ok") and cache.get("poll_epoch", 0) > rec["sent_at"]:
+                # Only a poll whose reads were sent after the request can show
+                # what the request did.
+                if cache.get("poll_ok") and cache.get("poll_started", 0) > rec["sent_at"]:
                     rec["seen_poll"] = True
                     row = (cache.get("devices_by_mac") or {}).get(rec["mac"])
                     clients = list((cache.get("clients_by_mac") or {}).values())
-                    after = poe_ports.port_snapshot(row, rec["port"], clients, cache["poll_epoch"])
+                    after = poe_ports.port_snapshot(row, rec["port"], clients, cache["poll_started"])
                     words, sure = poe_ports.drop_evidence(rec["before"], after, rec["sent_at"])
                     if words and sure and not rec["dropped"]:
                         rec["dropped"] = words
@@ -2073,7 +2108,7 @@ class Plugin(indigo.PluginBase):
                     if rec["dropped"] and poe_ports.is_back(after):
                         self.logger.info(f"Power Cycle PoE Port: {port_words} lost power and came "
                                          f"back ({rec['dropped']}).")
-                        checks.pop(key, None)
+                        self._forget_check(checks, key, rec)
                         continue
                 if now - rec["sent_at"] < POE_VERIFY_SECONDS:
                     if rec["dropped"]:
@@ -2100,10 +2135,16 @@ class Plugin(indigo.PluginBase):
                                         f"request. The switch sometimes accepts a power cycle "
                                         f"and does nothing, so if the device is still stuck, "
                                         f"run the action again.")
-                checks.pop(key, None)
+                self._forget_check(checks, key, rec)
             except Exception as err:
                 self.logger.debug(f"PoE check {key}: {err}")
-                checks.pop(key, None)
+                self._forget_check(checks, key, rec)
+
+    @staticmethod
+    def _forget_check(checks, key, rec):
+        """Drop this request's watch, never a newer one for the same port."""
+        if checks.get(key) is rec:
+            checks.pop(key, None)
 
     def actionControlSensor(self, action, dev):
         # unifiAP + unifiClient are type="sensor"; without this a Send Status Request logs

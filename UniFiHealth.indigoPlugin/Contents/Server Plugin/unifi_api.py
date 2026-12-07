@@ -9,6 +9,9 @@
 # Date:        07-12-2026
 # Version:     1.6
 #
+# v1.6 (07-12-2026, after the second review): power_cycle_port never signs in
+#   on a closed session and answers "not sent" when nothing reached the
+#   controller; the two device PUTs pass a refused or held sign-in up.
 # v1.6 (07-12-2026): sign_in_allowed -- a callable the caller sets; while it
 #   answers False, login() raises UniFiSignInHeld instead of signing in, so no
 #   read, command or write anywhere in this module can sign in during the
@@ -92,6 +95,11 @@ class UniFiSignInHeld(UniFiError):
 
     def __init__(self):
         super().__init__("sign-ins are on hold after the controller refused one")
+
+
+class UniFiNotSent(UniFiError):
+    """A command was not sent at all, so it cannot have acted (v1.6)."""
+    pass
 
 
 class UniFiSession:
@@ -258,14 +266,21 @@ class UniFiSession:
         return rows[0] if rows else {}
 
     # ── commands (cmd/devmgr) — restart / power-cycle / locate ─────────────
-    def _post_command(self, body, site="default"):
+    def _post_command(self, body, site="default", sign_in=True):
         """POST one cmd/devmgr body. Returns the response; signs in again once
         on a 401 (a 401 means the command was not acted on, so it is safe to
-        send again). Connection errors are left to the caller."""
-        if self.session is None:
+        send again). Connection errors are left to the caller.
+
+        sign_in=False: a session someone else has closed is not signed in
+        again; UniFiNotSent is raised instead and nothing is sent."""
+        http = self.session             # read once: another thread may close it
+        if http is None:
+            if not sign_in:
+                raise UniFiNotSent("the connection to the controller had been closed")
             self.login()
+            http = self.session
         url = f"{self.base}{self._prefix}/s/{site}/cmd/devmgr"
-        r = self.session.post(url, json=body, timeout=self.timeout)
+        r = http.post(url, json=body, timeout=self.timeout)
         if r.status_code == 401:
             self._log("session expired (401) on a command — re-login")
             self.login()
@@ -315,13 +330,21 @@ class UniFiSession:
                         (e.g. "api.err.InvalidTargetPort", HTTP 400, measured
                         07-12-2026) or "HTTP <n>" when it gave none.
           "unknown"  -- no answer, or a 5xx: the switch may have acted.
+          "not sent" -- nothing reached the controller: the session had been
+                        closed (it is never signed in again here), or a 401
+                        needed a sign-in while sign-ins are on hold.
         A refused sign-in raises UniFiLoginRefused, as every call does.
         """
         body = {"cmd": "power-cycle", "mac": mac, "port_idx": int(port_idx)}
         try:
-            r = self._post_command(body, site)
+            r = self._post_command(body, site, sign_in=False)
         except UniFiLoginRefused:
             raise
+        except UniFiSignInHeld:
+            # Only a 401 leads to a sign-in here, and a 401 was not acted on.
+            return "not sent", "sign-ins are on hold after the controller refused one"
+        except UniFiNotSent as err:
+            return "not sent", str(err)
         except Exception as err:
             return "unknown", f"the controller did not answer ({err})"
         if r.status_code >= 500:
@@ -367,6 +390,8 @@ class UniFiSession:
                 self._log("session expired (401) on PUT — re-login")
                 self.login()
                 r = self.session.put(url, json=payload, timeout=self.timeout)
+        except (UniFiLoginRefused, UniFiSignInHeld):
+            raise                       # the caller arms or keeps the sign-in wait
         except Exception as err:
             return False, f"PUT connection error: {err}"
         if r.status_code != 200:
@@ -594,6 +619,8 @@ class UniFiSession:
             if r.status_code == 401:
                 self.login()
                 r = self.session.put(url, json={"radio_table": table}, timeout=self.timeout)
+        except (UniFiLoginRefused, UniFiSignInHeld):
+            raise                       # the caller arms or keeps the sign-in wait
         except Exception as err:
             return False, f"PUT connection error: {err}"
         if r.status_code != 200:

@@ -151,7 +151,7 @@ def setup(monkeypatch, session=None, **cache_extra):
     session = session or FakeSession()
     p.controllers[CTRL_ID] = {"session": session, "devices_by_mac": devices(),
                               "clients_by_mac": clients(), "poll_ok": True,
-                              "poll_epoch": 1990.0}
+                              "poll_epoch": 1990.0, "poll_started": 1990.0}
     p.controllers[CTRL_ID].update(cache_extra)
     ctrl = base.FakeDev(dev_id=CTRL_ID, name="UniFi Controller", states={"status": "Connected"})
     monkeypatch.setattr(MOD.indigo, "devices", {CTRL_ID: ctrl})
@@ -251,7 +251,7 @@ def test_a_counter_or_a_new_connect_time_shows_the_drop():
     assert PP.drop_evidence(before, PP.port_snapshot(snap(), 2, cl, 2060), 2000) == ("", False)
     assert PP.drop_evidence(before, PP.port_snapshot(snap(link_down_count=1), 2, cl, 2060), 2000) \
         == ("the switch counted the link going down", True)
-    moved = snap(last_connection={"connected": True, "connected_at": 2030.0})
+    moved = snap(last_connection={"connected": True, "connected_at": 2045.0})
     assert PP.drop_evidence(before, PP.port_snapshot(moved, 2, cl, 2060), 2000) \
         == ("the link came up again after the request", True)
     assert PP.drop_evidence(before, PP.port_snapshot(snap(up=False), 2, cl, 2060), 2000) \
@@ -286,13 +286,19 @@ def test_a_time_from_before_the_request_is_not_proof():
     # Connected again at 1960, after the old reading but before the request.
     early = snap(last_connection={"connected": True, "connected_at": 1960.0})
     assert PP.drop_evidence(before, PP.port_snapshot(early, 2, aged(160), 2060), 2000) == ("", False)
-    # Within the slack it counts.
-    edge = snap(last_connection={"connected": True, "connected_at": 2000.0 - PP.UPTIME_SLACK_SECONDS})
-    assert PP.drop_evidence(before, PP.port_snapshot(edge, 2, aged(160), 2060), 2000)[1] is True
-    # A port uptime that began at 1965 (95 s at 2060) began before the request.
+    # Within the slack after the request it is not proof (the switch's clock
+    # and the controller's figures may be that far out); beyond it, it is.
+    edge = snap(last_connection={"connected": True, "connected_at": 2000.0 + PP.UPTIME_SLACK_SECONDS})
+    assert PP.drop_evidence(before, PP.port_snapshot(edge, 2, aged(160), 2060), 2000) == ("", False)
+    past = snap(last_connection={"connected": True, "connected_at": 2001.0 + PP.UPTIME_SLACK_SECONDS})
+    assert PP.drop_evidence(before, PP.port_snapshot(past, 2, aged(160), 2060), 2000)[1] is True
+    # Reads sent at 2060: an uptime must be under 60 - 30 = 30 s to have
+    # provably begun after the request.
     assert PP.drop_evidence(before, PP.port_snapshot(snap(uptime=95), 2, aged(160), 2060), 2000) \
         == ("", False)
-    assert PP.drop_evidence(before, PP.port_snapshot(snap(uptime=40), 2, aged(160), 2060), 2000) \
+    assert PP.drop_evidence(before, PP.port_snapshot(snap(uptime=30), 2, aged(160), 2060), 2000) \
+        == ("", False)
+    assert PP.drop_evidence(before, PP.port_snapshot(snap(uptime=29), 2, aged(160), 2060), 2000) \
         == ("the port's link started again after the request", True)
 
 
@@ -300,7 +306,7 @@ def test_a_reconnected_client_shows_the_drop_and_a_reading_from_before_shows_not
     cl = list(clients().values())
     before = PP.port_snapshot(switch_row(), 2, cl, 1990)
     later = copy.deepcopy(clients())
-    later[HUB_MAC]["uptime"] = 40                       # started again
+    later[HUB_MAC]["uptime"] = 20                       # started again, after the request
     later[CAM_MAC]["uptime"] = 400000 + 70              # kept counting
     after = PP.port_snapshot(switch_row(), 2, list(later.values()), 2060)
     assert PP.drop_evidence(before, after, 2000) == ("the device on the port reconnected after the request", True)
@@ -508,6 +514,7 @@ def poll(p, clock, seconds, **port2):
     clock[0] += seconds
     cache = p.controllers[CTRL_ID]
     cache["poll_epoch"] = clock[0]
+    cache["poll_started"] = clock[0]
     cache["poll_ok"] = True
     PP.find_port(cache["devices_by_mac"][SW_MAC], 2).update(port2)
     for row in cache["clients_by_mac"].values():     # nothing reconnected: uptimes keep counting
@@ -644,7 +651,7 @@ def test_a_reading_older_than_the_request_is_never_used(monkeypatch):
 
 
 def test_a_drop_seen_against_an_old_reading_is_reported_as_may_have(monkeypatch):
-    p, session, clock, made = setup(monkeypatch, poll_epoch=1900.0)   # 100 s old at the request
+    p, session, clock, made = setup(monkeypatch, poll_epoch=1900.0, poll_started=1900.0)  # 100 s old
     act(p)
     poll(p, clock, 60, link_down_count=1)
     assert len(lines(p.logger.info)) == 1                # only the "asked" line
@@ -952,3 +959,163 @@ def test_a_poll_refused_part_way_does_not_show_connected(monkeypatch):
     assert cache["login_hold_until"] > clock[0]
     assert ctrl.states["status"] == MOD.LOGIN_REFUSED_STATUS
     assert ctrl.batches == []
+
+
+# ── second review: a reading is dated by when its reads were sent ──────────
+# The UDR7 answered stat/device in 11 to 26 s (measured 19-11-2026), and the
+# plugin polls once a minute, so a poll can be sent before a request and
+# answered after it. Its rows describe the port before the request.
+
+def live_controller(rows_from=None, **extra):
+    live = MagicMock()
+    live.get_devices.return_value = list(devices().values())
+    live.get_clients.return_value = list(clients().values())
+    live.get_health.return_value = []
+    live.get_sysinfo.return_value = {"version": "11.0.104"}
+    live.get_rogue_aps.return_value = []
+    for name, value in extra.items():
+        setattr(getattr(live, name), "side_effect", value)
+    return live
+
+
+def test_a_poll_sent_before_the_request_and_answered_after_is_not_evidence(monkeypatch):
+    p, session, clock, made = setup(monkeypatch)
+    cache = p.controllers[CTRL_ID]
+    ctrl = MOD.indigo.devices[CTRL_ID]
+    clock[0] = 1999.0                                   # the poll's reads go out
+
+    def slow_answer():
+        clock[0] = 2000.0
+        act(p)                                          # meanwhile, the request
+        clock[0] = 2026.0                               # the answer arrives
+        rows = devices()
+        PP.find_port(rows[SW_MAC], 2).update(uptime=40, link_down_count=3,
+                                             last_connection={"connected": True,
+                                                              "connected_at": 1995.0})
+        return list(rows.values())
+    p._session_for = MagicMock(return_value=live_controller(get_devices=slow_answer))
+    p._poll_controller(ctrl)
+    assert p.poe_checks[(SW_MAC, 2)]["sent_at"] == 2000.0   # the request ran inside the reads
+    assert cache["poll_started"] == 1999.0
+    p._check_poe_cycles()
+    rec = p.poe_checks[(SW_MAC, 2)]
+    assert rec["seen_poll"] is False and not rec["dropped"] and not rec["maybe"]
+    assert len(lines(p.logger.info)) == 1               # only "asked"
+    assert lines(p.logger.warning) == []
+
+
+def test_a_poll_that_finds_a_hold_armed_during_its_reads_leaves_it(monkeypatch):
+    p, session, clock, made = setup(monkeypatch)
+    cache = p.controllers[CTRL_ID]
+    ctrl = MOD.indigo.devices[CTRL_ID]
+    clock[0] = 2100.0
+
+    def refused_meanwhile():
+        clock[0] = 2110.0
+        p._login_refused(ctrl, cache, API.UniFiLoginRefused(429))   # an action, meanwhile
+        return list(devices().values())
+    p._session_for = MagicMock(return_value=live_controller(get_devices=refused_meanwhile))
+    p._poll_controller(ctrl)
+    assert cache["login_hold_until"] == 2110.0 + 300
+    assert cache["refusals"] == 1 and cache["poll_ok"] is False
+    assert ctrl.states["status"] == MOD.LOGIN_REFUSED_STATUS and ctrl.batches == []
+
+
+def test_the_neighbouring_ap_read_arms_the_wait_on_a_refused_sign_in(monkeypatch):
+    p, session, clock, made = setup(monkeypatch)
+    cache = p.controllers[CTRL_ID]
+    ctrl = MOD.indigo.devices[CTRL_ID]
+    live = live_controller(get_rogue_aps=API.UniFiLoginRefused(429))
+    cache["session"] = live
+    p._session_for = MagicMock(return_value=live)
+    p._poll_controller(ctrl)
+    assert cache["login_hold_until"] > clock[0]
+    assert ctrl.states["status"] == MOD.LOGIN_REFUSED_STATUS and ctrl.batches == []
+
+
+def refusing_api(status=401):
+    s = API.UniFiSession("host", "u", "p")
+    s.unifi_os = True
+    s.base = "https://host"
+    s.session = MagicMock()
+    s.session.put = MagicMock(return_value=Resp(status, {}))
+    s._ap_row = lambda *a, **k: {"_id": "x", "radio_table": [{"radio": "ng", "tx_power_mode": "auto"}]}
+
+    def refuse():
+        raise API.UniFiLoginRefused(429)
+    s._sign_in = refuse
+    return s
+
+
+def test_the_device_puts_pass_a_refused_sign_in_up():
+    with pytest.raises(API.UniFiLoginRefused):
+        refusing_api().set_radio_tx_power("x", "ng", "high")
+    with pytest.raises(API.UniFiLoginRefused):
+        refusing_api().put_device_config("x", {"name": "n"})
+    held = refusing_api()
+    held.sign_in_allowed = lambda: False
+    with pytest.raises(API.UniFiSignInHeld):
+        held.put_device_config("x", {"name": "n"})
+    with pytest.raises(API.UniFiSignInHeld):
+        held.set_radio_tx_power("x", "ng", "high")
+
+
+def test_a_closed_session_is_not_signed_in_again_and_nothing_is_sent():
+    s = API.UniFiSession("host", "u", "p")
+    s.unifi_os = True
+    s.base = "https://host"
+    s.session = None                                    # closed by the poll thread
+    s.logins = 0
+
+    def counted():
+        s.logins += 1
+    s._sign_in = counted
+    assert s.power_cycle_port(SW_MAC, 2) == ("not sent", "the connection to the controller had been closed")
+    s.sign_in_allowed = lambda: False
+    assert s.power_cycle_port(SW_MAC, 2)[0] == "not sent"
+    assert s.logins == 0
+
+
+def test_a_401_while_sign_ins_are_held_is_not_sent():
+    s = api_session(Resp(401, {}))
+    s.login = API.UniFiSession.login.__get__(s)
+    s.sign_in_allowed = lambda: False
+    assert s.power_cycle_port(SW_MAC, 2) == ("not sent", "sign-ins are on hold after the controller refused one")
+    assert s.session.post.call_count == 1
+
+
+def test_a_request_that_was_not_sent_is_not_counted_or_watched(monkeypatch):
+    p, session, clock, made = setup(monkeypatch, FakeSession(
+        ("not sent", "the connection to the controller had been closed")))
+    act(p)
+    assert lines(p.logger.error) == [
+        "Power Cycle PoE Port: port 2 on Server Room US-24 was not power-cycled, because nothing "
+        "reached the controller (the connection to the controller had been closed)."]
+    assert lines(p.logger.warning) == [] and lines(p.logger.info) == []
+    assert not p.poe_checks and not p.poe_refused_at
+    assert p.poe_requests.get((SW_MAC, 2)) == []
+
+
+def test_a_newer_watch_for_the_same_port_is_not_dropped(monkeypatch):
+    p, session, clock, made = setup(monkeypatch)
+    act(p)
+    key = (SW_MAC, 2)
+    newer = dict(p.poe_checks[key], sent_at=clock[0] + 400)
+
+    def a_new_request_meanwhile(*args, **kwargs):
+        p.poe_checks[key] = newer                       # the action thread, mid-loop
+    p.logger.warning.side_effect = a_new_request_meanwhile
+    clock[0] += MOD.POE_VERIFY_SECONDS + 1
+    p._check_poe_cycles()
+    assert p.poe_checks.get(key) is newer
+
+
+def test_the_reading_before_the_request_is_dated_by_when_its_reads_went_out(monkeypatch):
+    # Reads sent at 1960 and answered at 1990: the rows are 40 s old at the
+    # request, so a counter rise since may have come before it.
+    p, session, clock, made = setup(monkeypatch, poll_started=1960.0, poll_epoch=1990.0)
+    act(p)
+    assert p.poe_checks[(SW_MAC, 2)]["before"]["polled_at"] == 1960.0
+    poll(p, clock, 60, link_down_count=1)
+    rec = p.poe_checks[(SW_MAC, 2)]
+    assert rec["maybe"] == "the switch counted the link going down" and not rec["dropped"]

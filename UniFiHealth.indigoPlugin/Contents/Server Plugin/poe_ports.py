@@ -14,6 +14,9 @@
 # v1.1 (07-12-2026, after review): drop_evidence returns (words, sure). A link
 #   seen down counts only where it was up before; a time the switch reports
 #   must fall after the request; a change from an older reading is 'may have'.
+#   Second review: a reading is dated by when its poll's reads were sent, and a
+#   start or connect time counts only when it is provably after the request
+#   (the slack is taken off, not added).
 #
 # Field names, from three sources that agree:
 #   * the live UDR7 (UniFi Network 11), stat/device read on 07-12-2026: each
@@ -261,12 +264,17 @@ def can_watch(before):
                 or before.get("clients"))
 
 
-def _began_after(uptime, after_at, sent_at):
-    """True when an uptime read at after_at began after the request (less
-    UPTIME_SLACK_SECONDS): a link or a client that came up since."""
+def _began_after(uptime, read_from, sent_at):
+    """True when an uptime provably began after the request: a link or a
+    client that came up since.
+
+    read_from is when the poll's reads were sent, so the figure describes some
+    moment after it, and the controller's own figure may be a few seconds old,
+    hence UPTIME_SLACK_SECONDS. The start is at least read_from - slack -
+    uptime, which must fall after sent_at."""
     if uptime is None:
         return False
-    return uptime < (after_at - sent_at) + UPTIME_SLACK_SECONDS
+    return uptime < (read_from - sent_at) - UPTIME_SLACK_SECONDS
 
 
 def is_fresh(before, sent_at):
@@ -279,8 +287,13 @@ def drop_evidence(before, after, sent_at):
     """(words, sure) for what shows the port lost power, or ("", False).
 
     `before` is the reading the request was made from, `after` a reading from a
-    poll that ran after the request was sent. `up` is the port's link, not its
-    power, so a link seen down counts only where it was up before.
+    poll whose reads were sent after the request; each one's polled_at is when
+    its reads were sent, not when the answer came. `up` is the port's link, not
+    its power, so a link seen down counts only where it was up before.
+
+    What is seen is a link that went down or came up, which a link bouncing by
+    itself in the same few minutes shows in the same way: the caller says what
+    was seen, not that the request did it.
 
     sure is True for a time the switch reports (the link came up, or a device
     reconnected, after the request), and for a change from `before` when that
@@ -291,7 +304,7 @@ def drop_evidence(before, after, sent_at):
         return "", False
     after_at = after.get("polled_at", 0)
     b_con, a_con = before.get("connected_at"), after.get("connected_at")
-    if (a_con is not None and a_con >= sent_at - UPTIME_SLACK_SECONDS
+    if (a_con is not None and a_con > sent_at + UPTIME_SLACK_SECONDS
             and (b_con is None or a_con > b_con)):
         return "the link came up again after the request", True
     if _began_after(after.get("port_uptime"), after_at, sent_at):
