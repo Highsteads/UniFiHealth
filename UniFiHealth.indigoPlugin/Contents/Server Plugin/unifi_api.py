@@ -9,6 +9,10 @@
 # Date:        07-12-2026
 # Version:     1.6
 #
+# v1.6 (07-12-2026): sign_in_allowed -- a callable the caller sets; while it
+#   answers False, login() raises UniFiSignInHeld instead of signing in, so no
+#   read, command or write anywhere in this module can sign in during the
+#   plugin's wait after a refused sign-in (each try keeps a 429 lockout going).
 # v1.6 (07-12-2026): power_cycle_port -- POST cmd/devmgr {"cmd": "power-cycle",
 #   "mac", "port_idx"} (the body aiounifi and Durosity's plugin send, and the
 #   house's own script since 27-08-2026), answered as accepted, refused (with
@@ -82,6 +86,14 @@ def describe_login_refusal(status):
             f"wrong (it answered {int(status)})")
 
 
+class UniFiSignInHeld(UniFiError):
+    """A sign-in was not tried, because the caller is waiting out a refused one
+    (v1.6). Nothing was sent to the controller."""
+
+    def __init__(self):
+        super().__init__("sign-ins are on hold after the controller refused one")
+
+
 class UniFiSession:
     """One controller connection: detects the controller type, logs in, holds
     the session cookie + CSRF token, and exposes the read endpoints we need
@@ -102,6 +114,8 @@ class UniFiSession:
         self.unifi_os = None          # True (UDM/UDR) / False (legacy), set by detect()
         self.session  = None
         self.base     = None
+        # v1.6: None, or a callable answering False while sign-ins must wait.
+        self.sign_in_allowed = None
 
     def _log(self, message, level="debug"):
         if self.logger:
@@ -132,6 +146,13 @@ class UniFiSession:
 
     # ── login ──────────────────────────────────────────────────────────────
     def login(self):
+        """Every sign-in in this module comes through here, so the caller's
+        sign_in_allowed is asked before anything is sent."""
+        if self.sign_in_allowed is not None and not self.sign_in_allowed():
+            raise UniFiSignInHeld()
+        return self._sign_in()
+
+    def _sign_in(self):
         if self.unifi_os is None:
             self.detect()
         # UniFi OS always serves on 443 via its proxy; legacy uses the given port.

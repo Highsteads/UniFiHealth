@@ -20,8 +20,17 @@
 #   port was asked, and the polls after it say whether the port was seen to
 #   lose power and come back. One request per port in five minutes, four a day.
 #   The action reuses the poll's session and sends nothing while the
-#   controller refuses sign-ins or is not answering; the access point actions
-#   now keep to the same sign-in wait.
+#   controller refuses sign-ins or is not answering. A refused request counts
+#   toward the five-minute wait. Proof of a drop must come after the request:
+#   a link seen down only where it was up before, a connect time or uptime that
+#   began after it; a change measured from a reading over 30 s older than the
+#   request is reported as "may have", and a check with no answer since the
+#   request says it could not check. Nothing signs in during the wait after a
+#   refused sign-in: the session asks before every sign-in (unifi_api 1.6
+#   sign_in_allowed), and the access point actions, Set Access Point Transmit Power, the
+#   minimum RSSI menu items and Test Connection all wait and arm the wait on a
+#   refusal. The access point actions also wait for a controller that is not
+#   answering. The dialog placeholders carry values the checks refuse.
 #
 # v0.10.1 (26-11-2026): A FAILED TEST ON AN UNUSED INTERNET PORT IS NOT THE
 #   LINE'S RESULT. A gateway with two internet ports tests both in one run,
@@ -196,8 +205,8 @@ except ImportError:
     log_startup_banner = None
     install_timestamp_filter = None
 
-from unifi_api import (UniFiSession, UniFiError, UniFiLoginRefused, RADIO_NAMES,  # noqa: E402
-                       TX_POWER_MIN_DBM, TX_POWER_MAX_DBM)
+from unifi_api import (UniFiSession, UniFiError, UniFiLoginRefused, UniFiSignInHeld,  # noqa: E402
+                       RADIO_NAMES, TX_POWER_MIN_DBM, TX_POWER_MAX_DBM)
 
 # Credentials: IndigoSecrets.py first, PluginConfig / device fields as fallback.
 _sys.path.insert(0, "/Library/Application Support/Perceptive Automation")
@@ -226,6 +235,8 @@ import poe_ports  # noqa: E402
 POE_COOLDOWN_SECONDS   = 300   # one request per port in five minutes
 POE_REQUESTS_PER_DAY   = 4     # per port in 24 hours, so a trigger cannot loop it
 POE_VERIFY_SECONDS     = 300   # how long the plugin watches for the drop
+POE_NO_DEVICE          = "noPoeDevice"   # dialog placeholders: a dynamic list drops a
+POE_NO_PORT            = "noPoePort"     # "" value, and the checks refuse these two
 POE_FIRST_LOOK_SECONDS = 20    # the first check after a request comes this soon
 
 PLUGIN_VERSION = "0.11.0"
@@ -595,6 +606,7 @@ class Plugin(indigo.PluginBase):
         # watched, and (mac, port) -> epochs of requests in the last 24 hours.
         self.poe_checks = {}
         self.poe_requests = {}
+        self.poe_refused_at = {}
 
     def _apply_log_level(self, value):
         """Set the Event Log level from the Log level setting (10/20/30/40).
@@ -887,13 +899,34 @@ class Plugin(indigo.PluginBase):
     def _session_for(self, device):
         cache = self.controllers[device.id]
         if cache["session"] is None:
+            if self._hold_left(cache):
+                raise UniFiSignInHeld()
             host, user, pw, port, verify = self._resolve_creds(device)
             if not host or not user or not pw:
                 raise UniFiError("no credentials — set UNIFI_* in IndigoSecrets.py or the controller device")
-            cache["session"] = UniFiSession(host, user, pw, port=port, verify=verify, logger=self.logger,
-                                           read_timeout=CONTROLLER_READ_TIMEOUT)
-            cache["session"].login()
+            session = UniFiSession(host, user, pw, port=port, verify=verify, logger=self.logger,
+                                   read_timeout=CONTROLLER_READ_TIMEOUT)
+            # v0.11.0: the session asks before every sign-in, including the one
+            # after a 401 in the middle of a poll, so nothing signs in while a
+            # refused sign-in is being waited out (see _login_refused).
+            session.sign_in_allowed = lambda: not self._hold_left(cache)
+            cache["session"] = session
+            session.login()
         return cache["session"]
+
+    def _hold_left(self, cache):
+        """'' when sign-ins may be tried, else the wait left, in words."""
+        left = cache.get("login_hold_until", 0) - self._now()
+        return minutes_text(max(60, left)) if left > 0 else ""
+
+    def _refused_words(self, controller, cache):
+        """Why nothing may be sent to this controller while a refused sign-in
+        is waited out, or '' when it may."""
+        left = self._hold_left(cache)
+        if not left:
+            return ""
+        return (f"{controller.name} is refusing sign-ins for now. The plugin tries again "
+                f"in {left}")
 
     # ── Controller poll → cache ────────────────────────────────────────────
 
@@ -916,6 +949,11 @@ class Plugin(indigo.PluginBase):
             self._login_refused(device, cache, err)
             return
         except Exception as err:
+            if self._hold_left(cache):
+                # v0.11.0: an action's refused sign-in closed this session in
+                # the middle of the poll. The wait is armed and the status says
+                # so; this is not a controller that stopped answering.
+                return
             self._poll_failed(device, cache, err)
             return
         cache["poll_ok"] = True
@@ -1739,17 +1777,25 @@ class Plugin(indigo.PluginBase):
             self.logger.error(f"{device.name}: no controller bound")
             return
         # v0.11.0: while the controller is refusing sign-ins, an action must not
-        # sign in again either: each refusal keeps the lockout going.
+        # sign in again either: each refusal keeps the lockout going. And, as
+        # for a PoE power cycle, nothing is sent to a controller that is not
+        # answering its checks.
         cache = self.controllers.get(controller_id) or {}
-        if self._now() < cache.get("login_hold_until", 0):
-            self.logger.error(f"{device.name}: '{cmd}' not sent, because the controller is "
-                              f"refusing sign-ins for now")
+        refused = self._refused_words(controller, cache)
+        if refused:
+            self.logger.error(f"{device.name}: '{cmd}' was not sent, because {refused}.")
+            return
+        session = cache.get("session")
+        if not cache.get("poll_ok") or session is None:
+            self.logger.error(f"{device.name}: '{cmd}' was not sent, because {controller.name} "
+                              f"is not answering at the moment.")
             return
         try:
-            session = self._session_for(controller)
             ok, msg = session.command(device.address, cmd, **extra)
         except UniFiLoginRefused as err:
             self._login_refused(controller, cache, err)
+            self.logger.error(f"{device.name}: '{cmd}' was not sent, because the controller "
+                              f"refused the sign-in.")
             return
         except UniFiError as err:
             ok, msg = False, str(err)
@@ -1800,9 +1846,19 @@ class Plugin(indigo.PluginBase):
             self.logger.error(f"{device.name}: the controller has not reported this access point yet, "
                               f"so the {band} power was not changed")
             return
+        controller = indigo.devices[controller_id]
+        refused = self._refused_words(controller, cache)
+        if refused:
+            self.logger.error(f"{device.name}: the {band} power was not changed, because {refused}.")
+            return
         try:
-            session = self._session_for(indigo.devices[controller_id])
+            session = self._session_for(controller)
             ok, msg = session.set_radio_tx_power(ap_id, radio, mode, power)
+        except UniFiLoginRefused as err:
+            self._login_refused(controller, cache, err)
+            self.logger.error(f"{device.name}: the {band} power was not changed, because the "
+                              f"controller refused the sign-in.")
+            return
         except Exception as err:
             ok, msg = False, str(err)
         if ok:
@@ -1830,7 +1886,7 @@ class Plugin(indigo.PluginBase):
         controller's last answer. Nothing is typed, so no MAC can be mistyped."""
         cache = self.controllers.get(self._dialog_controller_id(valuesDict)) or {}
         items = poe_ports.poe_device_menu(cache.get("devices_by_mac"))
-        return items or [("", "- no PoE switch reported yet -")]
+        return items or [(POE_NO_DEVICE, "- no PoE switch reported yet -")]
 
     def get_poe_port_list(self, filter="", valuesDict=None, typeId="", targetId=0):
         """Every port on the chosen device, with what is on it and its PoE state."""
@@ -1838,7 +1894,7 @@ class Plugin(indigo.PluginBase):
         mac = str((valuesDict or {}).get("poeDevice") or "")
         row = (cache.get("devices_by_mac") or {}).get(mac)
         if not row:
-            return [("", "- choose a device first -")]
+            return [(POE_NO_PORT, "- choose a device first -")]
         clients = list((cache.get("clients_by_mac") or {}).values())
         return poe_ports.port_menu(row, clients)
 
@@ -1850,8 +1906,11 @@ class Plugin(indigo.PluginBase):
             errors["unifi_controller"] = "Choose the UniFi controller."
             return errors
         mac = str(valuesDict.get("poeDevice") or "")
-        if not mac:
+        if mac in ("", POE_NO_DEVICE):
             errors["poeDevice"] = "Choose the switch or gateway."
+            return errors
+        if poe_ports._as_int(valuesDict.get("portIdx")) is None:
+            errors["portIdx"] = "Choose the port."
             return errors
         cache = self.controllers.get(controller_id) or {}
         row = (cache.get("devices_by_mac") or {}).get(mac)
@@ -1886,14 +1945,20 @@ class Plugin(indigo.PluginBase):
             return
         controller = indigo.devices[controller_id]
         now = self._now()
-        if now < cache.get("login_hold_until", 0):
-            self.logger.error(f"{title}: nothing was sent, because {controller.name} is refusing "
-                              f"sign-ins for now. The plugin tries again in "
-                              f"{minutes_text(cache['login_hold_until'] - now)}.")
+        refused = self._refused_words(controller, cache)
+        if refused:
+            self.logger.error(f"{title}: nothing was sent, because {refused}.")
             return
-        if not cache.get("poll_ok") or cache.get("session") is None:
+        # v0.11.0, after review: read the session once. A poll on the other
+        # thread may close it at any moment, and a None found later would be
+        # sent as a request that never left.
+        session = cache.get("session")
+        if not cache.get("poll_ok") or session is None:
             self.logger.error(f"{title}: nothing was sent, because {controller.name} is not "
                               f"answering at the moment.")
+            return
+        if mac in ("", POE_NO_DEVICE):
+            self.logger.error(f"{title}: no switch or gateway is chosen, so nothing was sent.")
             return
         row = (cache.get("devices_by_mac") or {}).get(mac)
         where = poe_ports.device_label(row, mac).rsplit(" (", 1)[0] if row else (mac or "the device")
@@ -1906,8 +1971,12 @@ class Plugin(indigo.PluginBase):
             return
         key = (mac.lower(), idx)
         recent = self._recent_poe_requests(key, now)
-        if recent and now - max(recent) < POE_COOLDOWN_SECONDS:
-            wait = POE_COOLDOWN_SECONDS - (now - max(recent))
+        # A refused request counts toward the wait between requests (not the
+        # daily limit), so a trigger looping on a stale reading cannot post
+        # one every run.
+        tries = recent + ([self.poe_refused_at[key]] if key in self.poe_refused_at else [])
+        if tries and now - max(tries) < POE_COOLDOWN_SECONDS:
+            wait = POE_COOLDOWN_SECONDS - (now - max(tries))
             self.logger.warning(f"{title}: port {idx} on {where} was asked to power-cycle less "
                                 f"than {minutes_text(POE_COOLDOWN_SECONDS)} ago, so it was not "
                                 f"asked again. Try again in {minutes_text(max(60, wait))}.")
@@ -1922,7 +1991,7 @@ class Plugin(indigo.PluginBase):
         on_it = poe_ports.join_words(poe_ports.clients_on_port(clients, mac, idx))
         before = poe_ports.port_snapshot(row, idx, clients, cache.get("poll_epoch", now))
         try:
-            outcome, detail = cache["session"].power_cycle_port(mac, idx)
+            outcome, detail = session.power_cycle_port(mac, idx)
         except UniFiLoginRefused as err:
             self._login_refused(controller, cache, err)
             self.logger.error(f"{title}: port {idx} on {where} was not power-cycled, because "
@@ -1931,6 +2000,7 @@ class Plugin(indigo.PluginBase):
         except Exception as err:
             outcome, detail = "unknown", f"the controller did not answer ({err})"
         if outcome == "refused":
+            self.poe_refused_at[key] = self._now()
             self.logger.error(f"{title}: port {idx} on {where} was not power-cycled, because "
                               f"{poe_ports.refusal_words(detail)}.")
             return
@@ -1954,7 +2024,7 @@ class Plugin(indigo.PluginBase):
             return
         self.poe_checks[key] = {"controller_id": controller_id, "mac": mac, "port": idx,
                                 "where": where, "sent_at": sent_at, "before": before,
-                                "dropped": ""}
+                                "dropped": "", "maybe": "", "seen_poll": False}
         self.next_update = min(self.next_update, sent_at + POE_FIRST_LOOK_SECONDS)
 
     def _check_poe_cycles(self):
@@ -1972,11 +2042,15 @@ class Plugin(indigo.PluginBase):
                     continue
                 port_words = f"Port {rec['port']} on {rec['where']}"
                 if cache.get("poll_ok") and cache.get("poll_epoch", 0) > rec["sent_at"]:
+                    rec["seen_poll"] = True
                     row = (cache.get("devices_by_mac") or {}).get(rec["mac"])
                     clients = list((cache.get("clients_by_mac") or {}).values())
                     after = poe_ports.port_snapshot(row, rec["port"], clients, cache["poll_epoch"])
-                    if not rec["dropped"]:
-                        rec["dropped"] = poe_ports.drop_evidence(rec["before"], after, rec["sent_at"])
+                    words, sure = poe_ports.drop_evidence(rec["before"], after, rec["sent_at"])
+                    if words and sure and not rec["dropped"]:
+                        rec["dropped"] = words
+                    elif words and not rec["maybe"]:
+                        rec["maybe"] = words
                     if rec["dropped"] and poe_ports.is_back(after):
                         self.logger.info(f"Power Cycle PoE Port: {port_words} lost power and came "
                                          f"back ({rec['dropped']}).")
@@ -1986,16 +2060,27 @@ class Plugin(indigo.PluginBase):
                     if rec["dropped"]:
                         self.next_update = min(self.next_update, now + POE_FIRST_LOOK_SECONDS)
                     continue
+                span = minutes_text(POE_VERIFY_SECONDS)
                 if rec["dropped"]:
                     self.logger.warning(f"Power Cycle PoE Port: {port_words} lost power, and "
-                                        f"has not come back in the "
-                                        f"{minutes_text(POE_VERIFY_SECONDS)} since.")
+                                        f"has not come back in the {span} since.")
+                elif rec["maybe"]:
+                    self.logger.warning(f"Power Cycle PoE Port: {port_words} may have lost "
+                                        f"power ({rec['maybe']}), but the plugin's last reading "
+                                        f"before the request was too old to tell whether that "
+                                        f"came before the request or after it. If the device "
+                                        f"is still stuck, run the action again.")
+                elif not rec["seen_poll"]:
+                    self.logger.warning(f"Power Cycle PoE Port: the plugin could not check "
+                                        f"whether port {rec['port']} on {rec['where']} lost "
+                                        f"power, because the controller has not answered in the "
+                                        f"{span} since the request.")
                 else:
                     self.logger.warning(f"Power Cycle PoE Port: no sign that port {rec['port']} "
-                                        f"on {rec['where']} lost power in the "
-                                        f"{minutes_text(POE_VERIFY_SECONDS)} since the request. The "
-                                        f"switch sometimes accepts a power cycle and does nothing; "
-                                        f"if the device is still stuck, run the action again.")
+                                        f"on {rec['where']} lost power in the {span} since the "
+                                        f"request. The switch sometimes accepts a power cycle "
+                                        f"and does nothing, so if the device is still stuck, "
+                                        f"run the action again.")
                 checks.pop(key, None)
             except Exception as err:
                 self.logger.debug(f"PoE check {key}: {err}")
@@ -2059,16 +2144,33 @@ class Plugin(indigo.PluginBase):
     # ── config WRITE menu actions (v0.7.0) ─────────────────────────────────
 
     def _each_controller(self):
-        """Yield (indigo controller device, live UniFiSession) for each one."""
+        """Yield (indigo controller device, live UniFiSession) for each one.
+
+        v0.11.0: a controller whose sign-in was refused is skipped until its
+        wait is over, and a refusal here arms that wait, as in a poll."""
         for dev_id in list(self.controllers):
             try:
                 dev = indigo.devices[dev_id]
             except Exception:
                 continue
+            cache = self.controllers.get(dev_id) or {}
+            refused = self._refused_words(dev, cache)
+            if refused:
+                self.logger.warning(f"{dev.name}: skipped, because {refused}.")
+                continue
             try:
-                yield dev, self._session_for(dev)
+                session = self._session_for(dev)
+            except UniFiLoginRefused as err:
+                self._login_refused(dev, cache, err)
+                continue
             except Exception as err:
                 self.logger.error(f"{dev.name}: cannot reach the controller — {err}")
+                continue
+            yield dev, session
+
+    def _menu_login_refused(self, dev, err):
+        """A sign-in refused in the middle of a menu item: arm the wait."""
+        self._login_refused(dev, self.controllers.get(dev.id) or {}, err)
 
     def _min_rssi_refusal(self, dev, session):
         """The plain-English reason this controller cannot take a per-AP
@@ -2104,6 +2206,9 @@ class Plugin(indigo.PluginBase):
             try:
                 aps = {str(d.get("mac", "")).lower(): d for d in session.get_devices()}
                 clients = session.get_clients()
+            except UniFiLoginRefused as err:
+                self._menu_login_refused(dev, err)
+                continue
             except Exception as err:
                 self.logger.error(f"{dev.name}: {err}")
                 continue
@@ -2161,6 +2266,9 @@ class Plugin(indigo.PluginBase):
                 continue
             try:
                 devices = session.get_devices()
+            except UniFiLoginRefused as err:
+                self._menu_login_refused(dev, err)
+                continue
             except Exception as err:
                 self.logger.error(f"{dev.name}: {err}")
                 continue
@@ -2173,6 +2281,10 @@ class Plugin(indigo.PluginBase):
                 try:
                     ok, msg = session.set_radio_min_rssi(d.get("_id"), band, target,
                                                          enabled=enable, dry_run=dry)
+                except UniFiLoginRefused as err:
+                    self._menu_login_refused(dev, err)
+                    fail_n += 1
+                    break
                 except Exception as err:
                     ok, msg = False, str(err)
                 if ok and "nothing sent" in msg:
@@ -2194,15 +2306,25 @@ class Plugin(indigo.PluginBase):
     def testConnection(self, valuesDict=None, typeId=None):
         if log_startup_banner:
             log_startup_banner(self.pluginId, self.pluginDisplayName, self.pluginVersion)
-        for controller_id in self.controllers:
+        for controller_id in list(self.controllers):
             device = indigo.devices[controller_id]
+            cache = self.controllers.get(controller_id) or {}
+            # v0.11.0: a test is a sign-in like any other, so it waits too.
+            left = self._hold_left(cache)
+            if left:
+                self.logger.warning(f"{device.name}: not tested, because sign-ins are on hold "
+                                    f"for {left} after the controller refused one.")
+                continue
             try:
                 session = self._session_for(device)
                 devices = session.get_devices()
                 aps = [d for d in devices if _is_access_point(d)]
                 self.logger.info(f"{device.name}: connection OK — {len(aps)} APs, "
                                  f"{len(session.get_clients())} clients")
-            except UniFiError as err:
+            except UniFiLoginRefused as err:
+                self._login_refused(device, cache, err)
+                self.logger.error(f"{device.name}: connection FAILED — {err}")
+            except Exception as err:
                 self.logger.error(f"{device.name}: connection FAILED — {err}")
 
     def showPluginInfo(self, valuesDict=None, typeId=None):

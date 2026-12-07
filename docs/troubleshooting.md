@@ -35,7 +35,7 @@ The controller answered and turned the sign-in away. The Event Log says which of
 - **"the username or password is wrong"** — check both, on the controller device or in `IndigoSecrets.py`. Check the account is a local account on the controller, not a Ubiquiti cloud account, and does not use two-step verification. A replaced or reset console has a new password.
 - **"refusing sign-ins for now, because of too many wrong ones"** — the console has locked the account for a while. Correct the password if it was wrong, then wait a few minutes.
 
-The plugin waits before each new try: 5 minutes, then 10, 20, 40, and at most 60. Once the username and password are right, choose **Plugins → UniFi Health → Reload** and it tries at once.
+The plugin waits before each new try: 5 minutes, then 10, 20, 40, and at most 60. While it waits, the actions, the minimum RSSI menu items and **Test Connection** send nothing and say so in the Event Log. Once the username and password are right, choose **Plugins → UniFi Health → Reload** and it tries at once.
 
 ## The log says "no answer from the controller"
 

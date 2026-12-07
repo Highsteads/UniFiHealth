@@ -9,7 +9,11 @@
 #              already return, so it runs under tests unchanged.
 # Author:      CliveS & Claude Opus 5.5
 # Date:        07-12-2026
-# Version:     1.0
+# Version:     1.1
+#
+# v1.1 (07-12-2026, after review): drop_evidence returns (words, sure). A link
+#   seen down counts only where it was up before; a time the switch reports
+#   must fall after the request; a change from an older reading is 'may have'.
 #
 # Field names, from three sources that agree:
 #   * the live UDR7 (UniFi Network 11), stat/device read on 07-12-2026: each
@@ -32,6 +36,12 @@
 # Seconds of slack when comparing an uptime with the time between two readings:
 # the controller's own figures are refreshed every few seconds, not exactly.
 UPTIME_SLACK_SECONDS = 30
+
+# A change from the reading the request was made from (the link down, the
+# power off, the link-down counter higher) proves the request did it only when
+# that reading was taken this close before the request. Polls come once a
+# minute, so an older reading leaves room for the change to have come first.
+FRESH_BEFORE_SECONDS = 30
 
 # The controller's refusal codes, in plain words. InvalidTargetPort was measured
 # on 07-12-2026: a US-24-250W refused port 20 (link down, poe_mode auto,
@@ -251,37 +261,53 @@ def can_watch(before):
                 or before.get("clients"))
 
 
-def _restarted(before_up, after_up, before_at, after_at):
-    """An uptime that grew less than the time between the readings restarted."""
-    if before_up is None or after_up is None:
+def _began_after(uptime, after_at, sent_at):
+    """True when an uptime read at after_at began after the request (less
+    UPTIME_SLACK_SECONDS): a link or a client that came up since."""
+    if uptime is None:
         return False
-    return after_up < before_up + (after_at - before_at) - UPTIME_SLACK_SECONDS
+    return uptime < (after_at - sent_at) + UPTIME_SLACK_SECONDS
+
+
+def is_fresh(before, sent_at):
+    """True when the reading the request was made from is recent enough that a
+    change seen afterwards must have come after the request."""
+    return 0 <= sent_at - before.get("polled_at", 0) <= FRESH_BEFORE_SECONDS
 
 
 def drop_evidence(before, after, sent_at):
-    """Plain words for what shows the port lost power, or '' for nothing.
+    """(words, sure) for what shows the port lost power, or ("", False).
 
     `before` is the reading the request was made from, `after` a reading from a
-    poll that ran after the request was sent.
+    poll that ran after the request was sent. `up` is the port's link, not its
+    power, so a link seen down counts only where it was up before.
+
+    sure is True for a time the switch reports (the link came up, or a device
+    reconnected, after the request), and for a change from `before` when that
+    reading was taken within FRESH_BEFORE_SECONDS of the request. A change from
+    an older reading may have happened before the request, so it is not sure.
     """
     if after.get("polled_at", 0) <= sent_at:
-        return ""
-    if after.get("up") is False or after.get("poe_enable") is False:
-        return "the port was seen without power"
+        return "", False
+    after_at = after.get("polled_at", 0)
+    b_con, a_con = before.get("connected_at"), after.get("connected_at")
+    if (a_con is not None and a_con >= sent_at - UPTIME_SLACK_SECONDS
+            and (b_con is None or a_con > b_con)):
+        return "the link came up again after the request", True
+    if _began_after(after.get("port_uptime"), after_at, sent_at):
+        return "the port's link started again after the request", True
+    for mac in (before.get("clients") or {}):
+        if _began_after((after.get("clients") or {}).get(mac), after_at, sent_at):
+            return "the device on the port reconnected after the request", True
+    fresh = is_fresh(before, sent_at)
+    if before.get("up") is True and after.get("up") is False:
+        return "the port's link was down", fresh
+    if before.get("poe_enable") is True and after.get("poe_enable") is False:
+        return "the port was not supplying power", fresh
     b_ldc, a_ldc = before.get("link_down_count"), after.get("link_down_count")
     if b_ldc is not None and a_ldc is not None and a_ldc > b_ldc:
-        return "the switch counted the link going down"
-    b_con, a_con = before.get("connected_at"), after.get("connected_at")
-    if b_con is not None and a_con is not None and a_con > b_con:
-        return "the link came up again after the request"
-    if _restarted(before.get("port_uptime"), after.get("port_uptime"),
-                  before.get("polled_at", 0), after.get("polled_at", 0)):
-        return "the port's time up started again"
-    for mac, up in (before.get("clients") or {}).items():
-        if _restarted(up, (after.get("clients") or {}).get(mac),
-                      before.get("polled_at", 0), after.get("polled_at", 0)):
-            return "the device on the port reconnected"
-    return ""
+        return "the switch counted the link going down", fresh
+    return "", False
 
 
 def is_back(after):
