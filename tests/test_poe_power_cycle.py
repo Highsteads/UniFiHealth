@@ -130,6 +130,9 @@ class FakeSession:
     def login(self):
         self.logins += 1
 
+    def close(self):
+        pass
+
     def power_cycle_port(self, mac, port_idx):
         self.asks.append((mac, port_idx))
         if self.raises:
@@ -893,3 +896,59 @@ def test_apply_minimum_rssi_stops_at_a_refused_sign_in(monkeypatch):
     p.menu_apply_min_rssi({"minRssi": "-70", "band": "ng", "dryRun": True})
     assert p._login_refused.call_count == 1
     assert live.set_radio_min_rssi.call_count == 1      # no further AP asked, so no more sign-ins
+
+
+# ── the version and stored speed test reads do not swallow a refusal ───────
+
+def refusing_session(method):
+    live = MagicMock()
+    getattr(live, method).side_effect = API.UniFiLoginRefused(429)
+    return live
+
+
+def test_the_version_read_arms_the_wait_on_a_refused_sign_in(monkeypatch):
+    p, session, clock, made = setup(monkeypatch)
+    cache = p.controllers[CTRL_ID]
+    ctrl = MOD.indigo.devices[CTRL_ID]
+    p._controller_version(ctrl, cache, refusing_session("get_sysinfo"))
+    assert cache["login_hold_until"] > clock[0]
+    assert ctrl.states["status"] == MOD.LOGIN_REFUSED_STATUS
+
+
+def test_the_stored_speed_test_read_arms_the_wait_on_a_refused_sign_in(monkeypatch):
+    p, session, clock, made = setup(monkeypatch, session=refusing_session("get_speedtests"))
+    cache = p.controllers[CTRL_ID]
+    ctrl = MOD.indigo.devices[CTRL_ID]
+    assert p._working_speedtest(ctrl, cache, 1_700_000_000_000) is None
+    assert cache["login_hold_until"] > clock[0]
+    assert ctrl.states["status"] == MOD.LOGIN_REFUSED_STATUS
+
+
+def test_a_held_sign_in_in_either_read_is_not_a_new_refusal(monkeypatch):
+    p, session, clock, made = setup(monkeypatch)
+    p._login_refused = MagicMock()
+    held_session = MagicMock()
+    held_session.get_sysinfo.side_effect = API.UniFiSignInHeld()
+    held_session.get_speedtests.side_effect = API.UniFiSignInHeld()
+    cache = p.controllers[CTRL_ID]
+    ctrl = MOD.indigo.devices[CTRL_ID]
+    p._controller_version(ctrl, cache, held_session)
+    cache["session"] = held_session
+    assert p._working_speedtest(ctrl, cache, 1_700_000_000_000) is None
+    assert p._login_refused.call_count == 0
+
+
+def test_a_poll_refused_part_way_does_not_show_connected(monkeypatch):
+    p, session, clock, made = setup(monkeypatch)
+    cache = p.controllers[CTRL_ID]
+    ctrl = MOD.indigo.devices[CTRL_ID]
+    live = MagicMock()
+    live.get_devices.return_value = list(devices().values())
+    live.get_clients.return_value = []
+    live.get_health.return_value = []
+    live.get_sysinfo.side_effect = API.UniFiLoginRefused(429)
+    p._session_for = MagicMock(return_value=live)
+    p._poll_controller(ctrl)
+    assert cache["login_hold_until"] > clock[0]
+    assert ctrl.states["status"] == MOD.LOGIN_REFUSED_STATUS
+    assert ctrl.batches == []

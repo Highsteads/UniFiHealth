@@ -30,7 +30,9 @@
 #   sign_in_allowed), and the access point actions, Set Access Point Transmit Power, the
 #   minimum RSSI menu items and Test Connection all wait and arm the wait on a
 #   refusal. The access point actions also wait for a controller that is not
-#   answering. The dialog placeholders carry values the checks refuse.
+#   answering. The dialog placeholders carry values the checks refuse. The
+#   version and stored speed test reads no longer swallow a refused sign-in:
+#   it arms the wait at once, and the poll does not then write Connected.
 #
 # v0.10.1 (26-11-2026): A FAILED TEST ON AN UNUSED INTERNET PORT IS NOT THE
 #   LINE'S RESULT. A gateway with two internet ports tests both in one run,
@@ -1031,6 +1033,11 @@ class Plugin(indigo.PluginBase):
         except Exception as err:
             self.logger.debug(f"{device.name}: controller extras failed: {err}")
 
+        if self._hold_left(cache):
+            # v0.11.0: a sign-in was refused part-way through this poll (a 401
+            # on a later read, then a refused sign-in). The device already shows
+            # Sign-in refused; writing Connected now would hide it.
+            return
         device.updateStatesOnServer(batch)
         device.updateStateImageOnServer(indigo.kStateImageSel.SensorOn)
 
@@ -1130,6 +1137,12 @@ class Plugin(indigo.PluginBase):
             return None
         try:
             rows = session.get_speedtests()
+        except UniFiLoginRefused as err:
+            # v0.11.0: arm the wait at once rather than sign in again next poll.
+            self._login_refused(device, cache, err)
+            return None
+        except UniFiSignInHeld:
+            return None                 # the wait is already armed
         except Exception as err:
             self.logger.debug(f"{device.name}: stored speed tests not read ({err})")
             return None
@@ -1285,6 +1298,12 @@ class Plugin(indigo.PluginBase):
                 if ver:
                     cache["controller_version"] = str(ver)
                     cache["version_fetched"] = True
+            except UniFiLoginRefused as err:
+                # v0.11.0: a sign-in refused here (after a 401) arms the wait at
+                # once, the same as in the poll's own reads.
+                self._login_refused(device, cache, err)
+            except UniFiSignInHeld:
+                pass                    # the wait is already armed
             except Exception as err:
                 self.logger.debug(f"sysinfo: {err}")
         if not cache.get("controller_version"):
