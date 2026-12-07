@@ -9,6 +9,9 @@
 # Date:        07-12-2026
 # Version:     1.6
 #
+# v1.6 (07-12-2026, before the third review): get_device_now -- one device's
+#   row on the open session, never a sign-in, short timeout; the PoE action
+#   reads it just before sending, so its "before" is seconds old.
 # v1.6 (07-12-2026, after the second review): power_cycle_port never signs in
 #   on a closed session and answers "not sent" when nothing reached the
 #   controller; the two device PUTs pass a refused or held sign-in up.
@@ -253,6 +256,33 @@ class UniFiSession:
             return []
         rows = body.get("data", []) if isinstance(body, dict) else body
         return rows if isinstance(rows, list) else []
+
+    def get_device_now(self, mac, site="default", timeout=5.0):
+        """One device's stat/device row, read on the session already open, or
+        None when the answer holds no row for that MAC (v1.6).
+
+        Never signs in: a closed session raises UniFiNotSent, and any answer
+        but 200 (a 401 included) raises UniFiError, so a caller can fall back
+        on what it already has. Reads stat/device/<mac>, the per-device form of
+        the read the poll makes, so it does not wait for every device; it is
+        not yet proven on a live controller, and a missing row is the caller's
+        cue to fall back. Connecting and the answer each get `timeout`."""
+        http = self.session             # read once: another thread may close it
+        if http is None:
+            raise UniFiNotSent("the connection to the controller had been closed")
+        mac = str(mac or "").strip().lower()
+        wait = min(self.timeout, float(timeout))
+        r = http.get(self._api(f"stat/device/{mac}", site), timeout=(wait, float(timeout)))
+        if r.status_code != 200:
+            raise UniFiError(f"GET stat/device/<mac> -> HTTP {r.status_code}")
+        try:
+            rows = r.json().get("data", [])
+        except Exception:
+            return None
+        for row in rows if isinstance(rows, list) else []:
+            if isinstance(row, dict) and str(row.get("mac") or "").lower() == mac:
+                return row
+        return None
 
     def get_rogue_aps(self, site="default"):
         """stat/rogueap — neighbouring / rogue BSSIDs the APs can hear. Powers

@@ -133,6 +133,18 @@ class FakeSession:
     def close(self):
         pass
 
+    fresh = AttributeError("no fresh read")      # by default the fresh read fails
+    fresh_reads = 0
+    on_fresh = None
+
+    def get_device_now(self, mac, timeout=5.0):
+        self.fresh_reads += 1
+        if self.on_fresh:
+            self.on_fresh()
+        if isinstance(self.fresh, Exception):
+            raise self.fresh
+        return self.fresh
+
     def power_cycle_port(self, mac, port_idx):
         self.asks.append((mac, port_idx))
         if self.raises:
@@ -1119,3 +1131,119 @@ def test_the_reading_before_the_request_is_dated_by_when_its_reads_went_out(monk
     poll(p, clock, 60, link_down_count=1)
     rec = p.poe_checks[(SW_MAC, 2)]
     assert rec["maybe"] == "the switch counted the link going down" and not rec["dropped"]
+
+
+# ── a fresh read of the device just before the request ─────────────────────
+# A camera relinks in well under the 30 s a time-based proof needs, so the
+# action reads the device once more just before sending; a change from that
+# reading, seconds old, is proof.
+
+def test_the_fresh_read_is_the_reading_before_and_is_dated_by_its_start(monkeypatch):
+    sess = FakeSession()
+    fresh = switch_row()
+    PP.find_port(fresh, 2)["link_down_count"] = 7
+    sess.fresh = fresh
+    p, session, clock, made = setup(monkeypatch, sess, poll_started=1900.0, poll_epoch=1900.0)
+
+    def takes_two_seconds():
+        clock[0] += 2
+    sess.on_fresh = takes_two_seconds
+    act(p)
+    rec = p.poe_checks[(SW_MAC, 2)]
+    assert sess.fresh_reads == 1
+    assert rec["before"]["polled_at"] == 2000.0 and rec["before"]["link_down_count"] == 7
+    assert rec["sent_at"] == 2002.0
+
+
+def test_a_counter_rise_after_a_fresh_read_is_sure(monkeypatch):
+    sess = FakeSession()
+    sess.fresh = switch_row()                            # link_down_count 0
+    p, session, clock, made = setup(monkeypatch, sess, poll_started=1900.0, poll_epoch=1900.0)
+    act(p)
+    poll(p, clock, 60, link_down_count=1)
+    assert lines(p.logger.info)[-1] == ("Power Cycle PoE Port: Port 2 on Server Room US-24 lost "
+                                        "power and came back (the switch counted the link going down).")
+
+
+@pytest.mark.parametrize("failure", [
+    API.UniFiNotSent("the connection to the controller had been closed"),
+    API.UniFiError("GET stat/device/<mac> -> HTTP 401"),
+    TimeoutError("read timed out"),
+    None,                                                # an answer without the device
+    {"mac": SW_MAC, "port_table": []},                   # the device without the port
+])
+def test_a_failed_fresh_read_falls_back_once_without_signing_in(monkeypatch, failure):
+    sess = FakeSession()
+    sess.fresh = failure
+    p, session, clock, made = setup(monkeypatch, sess, poll_started=1900.0, poll_epoch=1900.0)
+    act(p)
+    rec = p.poe_checks[(SW_MAC, 2)]
+    assert rec["before"]["polled_at"] == 1900.0          # the poll's reading
+    assert sess.fresh_reads == 1 and sess.asks == [(SW_MAC, 2)]
+    assert sess.logins == 0 and made == []
+    poll(p, clock, 60, link_down_count=1)
+    assert p.poe_checks[(SW_MAC, 2)]["maybe"] == "the switch counted the link going down"
+
+
+def test_a_fresh_read_showing_the_port_unpowered_stops_the_request(monkeypatch):
+    sess = FakeSession()
+    fresh = switch_row()
+    PP.find_port(fresh, 2).update(poe_enable=False, poe_power="0.00")
+    sess.fresh = fresh
+    p, session, clock, made = setup(monkeypatch, sess)
+    act(p)
+    assert sess.asks == [] and not p.poe_checks
+    assert lines(p.logger.error) == ["Power Cycle PoE Port: port 2 on Server Room US-24 was not "
+                                     "power-cycled, because port 2 is not supplying power to "
+                                     "anything at the moment."]
+
+
+class GetOnly:
+    """A requests.Session stand-in that answers GETs from a list."""
+
+    def __init__(self, *answers):
+        self.answers = list(answers)
+        self.calls = []
+
+    def get(self, url, timeout=None):
+        self.calls.append((url, timeout))
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+def counted_session(http):
+    s = API.UniFiSession("host", "u", "p")
+    s.unifi_os = True
+    s.base = "https://host"
+    s.session = http
+    s.sign_ins = 0
+
+    def counted():
+        s.sign_ins += 1
+    s._sign_in = counted
+    return s
+
+
+def test_the_fresh_read_never_signs_in():
+    row = {"mac": SW_MAC, "port_table": [port(2)]}
+    s = counted_session(GetOnly(Resp(200, {"data": [row]})))
+    assert s.get_device_now(SW_MAC.upper(), timeout=5) == row
+    url, timeout = s.session.calls[0]
+    assert url == f"https://host/proxy/network/api/s/default/stat/device/{SW_MAC}"
+    assert timeout == (5.0, 5.0)
+    s = counted_session(GetOnly(Resp(401, {})))
+    with pytest.raises(API.UniFiError):
+        s.get_device_now(SW_MAC)
+    s2 = counted_session(None)
+    with pytest.raises(API.UniFiNotSent):
+        s2.get_device_now(SW_MAC)
+    s3 = counted_session(GetOnly(TimeoutError("slow")))
+    with pytest.raises(TimeoutError):
+        s3.get_device_now(SW_MAC)
+    s4 = counted_session(GetOnly(Resp(200, {"data": [{"mac": GW_MAC}]})))
+    assert s4.get_device_now(SW_MAC) is None
+    s5 = counted_session(GetOnly(Resp(200, ValueError("html"))))
+    assert s5.get_device_now(SW_MAC) is None
+    assert s.sign_ins == s2.sign_ins == s3.sign_ins == s4.sign_ins == s5.sign_ins == 0

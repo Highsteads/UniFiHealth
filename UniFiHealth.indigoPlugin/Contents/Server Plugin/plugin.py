@@ -38,7 +38,10 @@
 #   wait armed while its reads were out (hold_armed_at); the neighbouring-AP
 #   read arms the wait too; a request that never reached the controller is
 #   "not sent" (not counted, not watched); a watch is dropped only if it is
-#   still the same request's.
+#   still the same request's. Just before sending, the action reads that one
+#   device once on the open session (never a sign-in, 5 s), so its "before"
+#   is seconds old and a link-down seen after the request is proof; if the
+#   read fails the poll's reading stands in.
 #
 # v0.10.1 (26-11-2026): A FAILED TEST ON AN UNUSED INTERNET PORT IS NOT THE
 #   LINE'S RESULT. A gateway with two internet ports tests both in one run,
@@ -245,6 +248,7 @@ POE_REQUESTS_PER_DAY   = 4     # per port in 24 hours, so a trigger cannot loop 
 POE_VERIFY_SECONDS     = 300   # how long the plugin watches for the drop
 POE_NO_DEVICE          = "noPoeDevice"   # dialog placeholders: a dynamic list drops a
 POE_NO_PORT            = "noPoePort"     # "" value, and the checks refuse these two
+POE_FRESH_READ_SECONDS = 5      # the one read of the device just before a request
 POE_FIRST_LOOK_SECONDS = 20    # the first check after a request comes this soon
 
 PLUGIN_VERSION = "0.11.0"
@@ -2034,8 +2038,11 @@ class Plugin(indigo.PluginBase):
 
         clients = list((cache.get("clients_by_mac") or {}).values())
         on_it = poe_ports.join_words(poe_ports.clients_on_port(clients, mac, idx))
-        before = poe_ports.port_snapshot(row, idx, clients,
-                                         cache.get("poll_started", cache.get("poll_epoch", now)))
+        before = self._poe_before(session, cache, row, mac, idx, clients)
+        if isinstance(before, str):
+            self.logger.error(f"{title}: port {idx} on {where} was not power-cycled, because "
+                              f"{before}.")
+            return
         try:
             outcome, detail = session.power_cycle_port(mac, idx)
         except UniFiLoginRefused as err:
@@ -2076,6 +2083,32 @@ class Plugin(indigo.PluginBase):
                                 "where": where, "sent_at": sent_at, "before": before,
                                 "dropped": "", "maybe": "", "seen_poll": False}
         self.next_update = min(self.next_update, sent_at + POE_FIRST_LOOK_SECONDS)
+
+    def _poe_before(self, session, cache, row, mac, idx, clients):
+        """The port as it is just before the request, or the reason (a str) it
+        must not be sent after all.
+
+        v0.11.0: one fresh read of this device on the open session, dated by
+        when it was sent, so a link-down counter or a link that went down
+        after the request is proof and not just "may have" (a camera relinks
+        in well under the 30 s a time-based proof needs). The read never
+        signs in and is tried once; if it fails or does not list the port,
+        the poll's reading stands in, as before. The caller has already
+        refused a held, closed or unanswering controller."""
+        read_from = self._now()
+        fresh = None
+        try:
+            fresh = session.get_device_now(mac, timeout=POE_FRESH_READ_SECONDS)
+        except Exception as err:
+            self.logger.debug(f"Power Cycle PoE Port: fresh read of {mac} failed ({err}); "
+                              f"using the last check's reading")
+        if isinstance(fresh, dict) and poe_ports.find_port(fresh, idx) is not None:
+            reason = poe_ports.power_cycle_refusal(fresh, idx)
+            if reason:
+                return reason
+            return poe_ports.port_snapshot(fresh, idx, clients, read_from)
+        return poe_ports.port_snapshot(row, idx, clients,
+                                       cache.get("poll_started", cache.get("poll_epoch", read_from)))
 
     def _check_poe_cycles(self):
         """After each poll: say whether each watched port lost power and came
