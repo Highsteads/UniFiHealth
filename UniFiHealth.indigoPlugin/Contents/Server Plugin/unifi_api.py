@@ -213,8 +213,6 @@ class UniFiSession:
                     self.on_refused(err)
                     err.hold_armed = True
                 raise
-            except UniFiNotSent:
-                raise                   # closed meanwhile: not a failed sign-in
             except Exception as err:
                 self._failed_at = time.monotonic()
                 self._failed_why = str(err)

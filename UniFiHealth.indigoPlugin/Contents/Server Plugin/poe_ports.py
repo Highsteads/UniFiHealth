@@ -27,6 +27,11 @@
 #   each use up the 30 s, so a time counts as proof only when it falls more
 #   than PROOF_MARGIN_SECONDS (60) after the request. A connect time sent in
 #   milliseconds is turned into seconds.
+#   Third review of that: a time inside the margin, where the link may have
+#   come back after the request, is "may have" (it used to count for nothing,
+#   so a port with no link-down counter read "no sign"). A connect time that is
+#   not a number or is over an hour ahead of this Mac, and an uptime that is
+#   not a number, are treated as missing.
 #
 # Field names, from three sources that agree:
 #   * the live UDR7 (UniFi Network 11), stat/device read on 07-12-2026: each
@@ -46,6 +51,8 @@
 # {"action": "POWER_CYCLE"}, but that needs an API key, which this plugin does
 # not use.
 
+import math
+
 # How old the controller's figures may be when it hands them over, and the
 # most its clock may be out from this Mac's.
 UPTIME_SLACK_SECONDS = 30
@@ -61,6 +68,10 @@ PROOF_MARGIN_SECONDS = 2 * UPTIME_SLACK_SECONDS
 # A connect time above this is in milliseconds, not seconds (1e11 s is in the
 # year 5138; 1e11 ms is March 1973).
 _MILLISECONDS_ABOVE = 1e11
+
+# A connect time further ahead of this Mac's clock than this is not believed
+# (microseconds, or a broken clock), and is treated as missing.
+_AHEAD_LIMIT_SECONDS = 3600
 
 # The controller's refusal codes, in plain words. InvalidTargetPort was measured
 # on 07-12-2026: a US-24-250W refused port 20 (link down, poe_mode auto,
@@ -100,6 +111,12 @@ def _as_float(value):
         return float(value)
     except (TypeError, ValueError):
         return None
+
+
+def _finite(value):
+    """A float that is a real number, or None (no value, text, inf or nan)."""
+    v = _as_float(value)
+    return v if v is not None and math.isfinite(v) else None
 
 
 def find_port(device_row, port_idx):
@@ -261,27 +278,31 @@ def port_snapshot(device_row, port_idx, clients, polled_at, answered_at=None):
     client_uptimes = {}
     for c in clients or []:
         if str(c.get("sw_mac") or "").lower() == mac and _as_int(c.get("sw_port")) == idx:
-            up = _as_float(c.get("uptime"))
+            up = _finite(c.get("uptime"))
             if up is not None and c.get("mac"):
                 client_uptimes[c["mac"]] = up
+    answered = float(answered_at if answered_at is not None else (polled_at or 0))
     return {
         "polled_at":       float(polled_at or 0),
-        "answered_at":     float(answered_at if answered_at is not None else (polled_at or 0)),
+        "answered_at":     answered,
         "up":              port.get("up"),
         "poe_enable":      port.get("poe_enable"),
         "link_down_count": _as_int(port.get("link_down_count")),
-        "connected_at":    _epoch_seconds(last.get("connected_at")),
-        "port_uptime":     _as_float(port.get("uptime")),
+        "connected_at":    _epoch_seconds(last.get("connected_at"), answered),
+        "port_uptime":     _finite(port.get("uptime")),
         "clients":         client_uptimes,
     }
 
 
-def _epoch_seconds(value):
+def _epoch_seconds(value, now):
     """A connect time in seconds, whether the controller sent seconds or
-    milliseconds; None when there is none."""
-    t = _as_float(value)
+    milliseconds; None when there is none, it is not a number, or it is more
+    than _AHEAD_LIMIT_SECONDS ahead of `now` (this Mac's time of the answer)."""
+    t = _finite(value)
     if t is not None and t > _MILLISECONDS_ABOVE:
         t /= 1000.0
+    if t is not None and t > now + _AHEAD_LIMIT_SECONDS:
+        return None
     return t
 
 
@@ -345,7 +366,8 @@ def drop_evidence(before, after, sent_at):
     30 s old and a clock up to 30 s out. A change from `before` (the
     link down, the power off, the link-down counter higher) is never sure: the
     figures in `before` can be up to that margin old, so the change may have
-    come just before the request.
+    come just before the request. Nor is a time inside the margin that leaves
+    room for the link having come back after the request: that is "may have".
     """
     if after.get("polled_at", 0) <= sent_at:
         return "", False
@@ -368,6 +390,21 @@ def drop_evidence(before, after, sent_at):
     b_ldc, a_ldc = before.get("link_down_count"), after.get("link_down_count")
     if b_ldc is not None and a_ldc is not None and a_ldc > b_ldc:
         return "the switch counted the link going down", False
+    # Inside the margin: a time that leaves room for the link having come back
+    # after the request (the _up_since_before check above has already ruled
+    # out a link that was up before it) is "may have", not nothing.
+    answered = after.get("answered_at", after_at)
+    if after.get("up") is True:
+        if (a_con is not None and a_con + UPTIME_SLACK_SECONDS >= sent_at
+                and (b_con is None or a_con > b_con)):
+            return "the link came up again around the time of the request", False
+        uptime = after.get("port_uptime")
+        if uptime is not None and answered - uptime >= sent_at:
+            return "the port's link started again around the time of the request", False
+    for mac in (before.get("clients") or {}):
+        up = (after.get("clients") or {}).get(mac)
+        if up is not None and answered - up >= sent_at:
+            return "the device on the port reconnected around the time of the request", False
     return "", False
 
 

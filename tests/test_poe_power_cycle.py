@@ -355,14 +355,16 @@ def test_a_time_from_before_the_request_is_not_proof():
     # and the controller's figures may each be 30 s out); beyond it, it is.
     assert PP.PROOF_MARGIN_SECONDS == 60
     edge = snap(last_connection={"connected": True, "connected_at": 2000.0 + PP.PROOF_MARGIN_SECONDS})
-    assert PP.drop_evidence(before, PP.port_snapshot(edge, 2, aged(190), 2090), 2000) == ("", False)
+    assert PP.drop_evidence(before, PP.port_snapshot(edge, 2, aged(190), 2090), 2000) \
+        == ("the link came up again around the time of the request", False)
     past = snap(last_connection={"connected": True, "connected_at": 2001.0 + PP.PROOF_MARGIN_SECONDS})
     assert PP.drop_evidence(before, PP.port_snapshot(past, 2, aged(190), 2090), 2000)[1] is True
     # Reads sent at 2090: an uptime must be under 90 - 60 = 30 s to have
     # provably begun more than 30 s after the request.
-    for up in (95, 30):
-        assert PP.drop_evidence(before, PP.port_snapshot(snap(uptime=up, **NO_CON), 2, aged(190), 2090),
-                                2000) == ("", False)
+    assert PP.drop_evidence(before, PP.port_snapshot(snap(uptime=95, **NO_CON), 2, aged(190), 2090),
+                            2000) == ("", False)              # up since 1995: before the request
+    assert PP.drop_evidence(before, PP.port_snapshot(snap(uptime=30, **NO_CON), 2, aged(190), 2090),
+                            2000) == ("the port's link started again around the time of the request", False)
     assert PP.drop_evidence(before, PP.port_snapshot(snap(uptime=29, **NO_CON), 2, aged(190), 2090), 2000) \
         == ("the port's link started again after the request", True)
 
@@ -617,7 +619,7 @@ def test_a_counter_alone_is_only_may_have(monkeypatch):
         "Power Cycle PoE Port: Port 2 on Server Room US-24 may have lost power (the switch "
         "counted the link going down), but nothing the switch reports shows that it happened "
         "after the request rather than just before it. A device that is back within about a "
-        "minute always reads this way. If the device is still stuck, run the action again.")
+        "minute, or a minute and a half when the controller is slow to answer, reads this way. If the device is still stuck, run the action again.")
 
 
 def test_a_counter_rise_on_a_link_up_since_before_the_request_is_no_sign(monkeypatch):
@@ -670,8 +672,8 @@ def test_off_and_not_back_is_a_warning(monkeypatch):
     assert lines(p.logger.warning)[-1] == (
         "Power Cycle PoE Port: Port 2 on Server Room US-24 may have lost power (the port's "
         "link was down), but nothing the switch reports shows that it happened after the "
-        "request rather than just before it. A device that is back within about a minute "
-        "always reads this way. The port had not come back by the last check. If the device "
+        "request rather than just before it. A device that is back within about a minute, "
+        "or a minute and a half when the controller is slow to answer, reads this way. The port had not come back by the last check. If the device "
         "is still stuck, run the action again.")
 
 
@@ -1822,3 +1824,175 @@ def test_a_session_closed_during_its_sign_in_stays_closed(monkeypatch):
     with pytest.raises(API.UniFiNotSent):
         s.login()                                        # and it is never signed in again
     assert len(made) == 1
+
+
+# ── third review of 3732fd5: a time inside the margin is "may have" ─────────
+
+NO_LDC = {"link_down_count": None}
+
+
+def _no_counter(after_port, back_after, answer_delay=0.0, read_delay=50.0, clients_after=None):
+    """A port with no link-down counter. Before: read at 990, link up since
+    500. The request at 1000; the device back `back_after` s later; reads sent
+    `read_delay` s after that, answered `answer_delay` s later with figures
+    current at the answer."""
+    before = PP.port_snapshot(snap(uptime=490, last_connection={"connected": True, "connected_at": 500.0},
+                                   **NO_LDC), 2, list(clients().values()), 990)
+    back = 1000.0 + back_after
+    sent_reads = back + read_delay
+    answered = sent_reads + answer_delay
+    port = dict(NO_LDC)
+    if "uptime" in after_port:
+        port.update(uptime=answered - back, last_connection={})
+    if "connected_at" in after_port:
+        port.update(last_connection={"connected": True, "connected_at": back})
+        port.setdefault("uptime", None)
+    after = PP.port_snapshot(snap(**port), 2, clients_after or [], sent_reads, answered)
+    return PP.drop_evidence(before, after, 1000.0)
+
+
+@pytest.mark.parametrize("back_after,read_delay,answer_delay", [
+    (10, 50, 0), (40, 20, 0), (55, 5, 0), (70, 20, 26)])
+def test_a_quick_return_on_a_port_with_no_counter_is_may_have(back_after, read_delay, answer_delay):
+    words, sure = _no_counter({"uptime": 1}, back_after, answer_delay, read_delay)
+    assert (words, sure) == ("the port's link started again around the time of the request", False)
+    words, sure = _no_counter({"connected_at": 1}, back_after, answer_delay, read_delay)
+    if back_after > PP.PROOF_MARGIN_SECONDS:
+        assert (words, sure) == ("the link came up again after the request", True)
+    else:
+        assert (words, sure) == ("the link came up again around the time of the request", False)
+
+
+def test_a_device_back_in_the_margin_reads_may_have_not_no_sign(monkeypatch):
+    p, session, clock, made = setup(monkeypatch)
+    PP.find_port(p.controllers[CTRL_ID]["devices_by_mac"][SW_MAC], 2).update(
+        link_down_count=None, uptime=990, last_connection={})
+    act(p)                                               # sent at 2000
+    poll(p, clock, 60, uptime=20)                        # back at 2040
+    for _ in range(4):
+        poll(p, clock, 60, uptime=20 + 60 * (_ + 1))
+    warn = lines(p.logger.warning)[-1]
+    assert warn.startswith("Power Cycle PoE Port: Port 2 on Server Room US-24 may have lost power "
+                           "(the port's link started again around the time of the request)")
+
+
+def test_a_link_up_since_well_before_still_reads_nothing():
+    before = PP.port_snapshot(snap(uptime=490, **NO_LDC, **NO_CON), 2, list(clients().values()), 990)
+    after = PP.port_snapshot(snap(uptime=600, **NO_LDC, **NO_CON), 2, aged(110), 1100, 1100)
+    assert PP.drop_evidence(before, after, 1000) == ("", False)
+    con = {"last_connection": {"connected": True, "connected_at": 500.0}}
+    after = PP.port_snapshot(snap(**NO_LDC, **con), 2, aged(110), 1100, 1100)
+    assert PP.drop_evidence(PP.port_snapshot(snap(**NO_LDC, **con), 2, [], 990), after, 1000) == ("", False)
+
+
+def test_a_connect_time_that_has_not_moved_inside_the_margin_is_nothing():
+    con = {"last_connection": {"connected": True, "connected_at": 1020.0}}
+    before = PP.port_snapshot(snap(**NO_LDC, **con), 2, [], 990)      # a fast clock
+    assert PP.drop_evidence(before, PP.port_snapshot(snap(**NO_LDC, **con), 2, [], 1100), 1000) == ("", False)
+
+
+def test_a_client_back_in_the_margin_is_may_have():
+    later = copy.deepcopy(clients())
+    later[HUB_MAC]["uptime"] = 30                        # back at 1050, read at 1080
+    later[CAM_MAC]["uptime"] = 400000 + 90
+    before = PP.port_snapshot(snap(**NO_LDC, **NO_CON), 2, list(clients().values()), 990)
+    after = PP.port_snapshot(snap(**NO_LDC, **NO_CON), 2, list(later.values()), 1080)
+    assert PP.drop_evidence(before, after, 1000) == \
+        ("the device on the port reconnected around the time of the request", False)
+
+
+# ── time guards ─────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("raw", [
+    float("inf"), float("nan"), "inf",
+    1_765_000_070 * 1_000_000,                           # microseconds
+    1_765_000_000 + 3601,                                # over an hour ahead
+])
+def test_a_connect_time_that_cannot_be_right_is_missing(raw):
+    T = 1_765_000_000.0
+    row = snap(last_connection={"connected": True, "connected_at": raw})
+    assert PP.port_snapshot(row, 2, [], T - 10, T)["connected_at"] is None
+
+
+def test_a_connect_time_just_inside_the_hour_is_kept():
+    T = 1_765_000_000.0
+    row = snap(last_connection={"connected": True, "connected_at": T + 3600})
+    assert PP.port_snapshot(row, 2, [], T - 10, T)["connected_at"] == T + 3600
+
+
+@pytest.mark.parametrize("raw", [float("inf"), float("nan"), "nan"])
+def test_an_uptime_that_is_not_a_number_is_missing(raw):
+    row = snap(uptime=raw)
+    cl = copy.deepcopy(clients())
+    cl[HUB_MAC]["uptime"] = raw
+    got = PP.port_snapshot(row, 2, list(cl.values()), 1990)
+    assert got["port_uptime"] is None and HUB_MAC not in got["clients"]
+    assert got["clients"][CAM_MAC] == 400000.0
+
+
+# ── a session read once before it is closed ─────────────────────────────────
+
+@pytest.mark.parametrize("closer", ["_poll_failed", "_login_refused"])
+def test_a_session_cleared_by_another_thread_is_closed_once_without_error(monkeypatch, closer):
+    p, session, clock, made = setup(monkeypatch)
+    ctrl = MOD.indigo.devices[CTRL_ID]
+    live = MagicMock()
+    cache = ClosingCache(p.controllers[CTRL_ID])
+    cache["session"] = live                              # cleared the moment it is read
+    p.controllers[CTRL_ID] = cache
+    err = API.UniFiLoginRefused(429) if closer == "_login_refused" else API.UniFiError("timed out")
+    getattr(p, closer)(ctrl, cache, err)
+    assert live.close.call_count == 1
+    assert dict.get(cache, "session") is None
+
+
+@pytest.mark.parametrize("closer", ["_poll_failed", "_login_refused"])
+def test_no_session_to_close_is_fine(monkeypatch, closer):
+    p, session, clock, made = setup(monkeypatch)
+    ctrl = MOD.indigo.devices[CTRL_ID]
+    cache = p.controllers[CTRL_ID]
+    cache["session"] = None
+    err = API.UniFiLoginRefused(429) if closer == "_login_refused" else API.UniFiError("timed out")
+    getattr(p, closer)(ctrl, cache, err)
+    assert cache["session"] is None and cache["poll_ok"] is False
+
+
+# ── the order of the checks in login() ──────────────────────────────────────
+
+def test_a_session_another_thread_got_wins_over_an_earlier_failure():
+    # Thread A's sign-in failed after this thread asked; thread C's then
+    # worked. This thread must use C's session, not hand back A's failure.
+    import time as _time
+    s = bare_session()
+    old, new = MagicMock(), MagicMock()
+    s.session = new
+    s._failed_at = _time.monotonic() + 100
+    s._failed_why = "login failed: HTTP 502"
+
+    def must_not():
+        raise AssertionError("signed in again")
+    s._sign_in = must_not
+    assert s.login(replacing=old) is True
+    assert s.session is new
+    s.session = old                                      # no newer session: the failure stands
+    with pytest.raises(API.UniFiError, match="had just failed"):
+        s.login(replacing=old)
+
+
+
+def test_the_margin_band_dates_an_uptime_by_the_answer():
+    # Reads sent at 1020, answered at 1030, up 25 s: the link came up at 1005
+    # at the latest, after the request at 1000, so "may have". Dated by when
+    # the reads went out it would be 995, before the request, and nothing.
+    before = PP.port_snapshot(snap(uptime=490, **NO_LDC, **NO_CON), 2, [], 990)
+    after = PP.port_snapshot(snap(uptime=25, **NO_LDC, **NO_CON), 2, [], 1020, 1030)
+    assert PP.drop_evidence(before, after, 1000) == \
+        ("the port's link started again around the time of the request", False)
+
+
+def test_the_margin_band_needs_the_link_up():
+    # A link down before and after: its uptime and connect time are left over
+    # from before, so they show nothing.
+    before = PP.port_snapshot(snap(up=False, uptime=490, **NO_LDC, **NO_CON), 2, [], 990)
+    left = snap(up=False, uptime=20, **NO_LDC, last_connection={"connected": False, "connected_at": 1010.0})
+    assert PP.drop_evidence(before, PP.port_snapshot(left, 2, [], 1080), 1000) == ("", False)

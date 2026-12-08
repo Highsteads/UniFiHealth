@@ -29,9 +29,10 @@
 #   off or the link-down counter higher is only "may have", because the
 #   reading before can be old too; it counts for nothing when the port's uptime
 #   or connect time shows its link has been up since before the request. So a
-#   device that comes back within about a minute reads "may have lost power",
-#   and no rule can rule out a link that dropped by itself just before the
-#   request. A connect time sent in milliseconds is read as such. How the
+#   device that comes back within about a minute reads "may have lost power"
+#   (a minute and a half where only an uptime is reported and the controller
+#   is slow to answer), and no rule can rule out a link that dropped by itself
+#   just before the request. A connect time sent in milliseconds is read as such. How the
 #   connect time and port uptime move across a PoE cycle is not yet seen on a
 #   live switch. A check with no answer since the request says it could not
 #   check. Nothing signs in during the wait after a
@@ -59,6 +60,9 @@
 #   thread that was waiting for it rather than tried again at once, and a
 #   session closed during a sign-in stays closed (unifi_api 1.6); a request
 #   that is not sent is logged as "nothing the switch could act on was sent".
+#   Third review of that: a time inside the 60 s margin is "may have", not
+#   nothing; impossible times are dropped (poe_ports); a failed poll or refused
+#   sign-in reads the session once before closing it.
 #
 # v0.10.1 (26-11-2026): A FAILED TEST ON AN UNUSED INTERNET PORT IS NOT THE
 #   LINE'S RESULT. A gateway with two internet ports tests both in one run,
@@ -1116,8 +1120,9 @@ class Plugin(indigo.PluginBase):
         another try a minute later cannot work and feeds the lockout (v0.9.2)."""
         cache["poll_ok"] = False
         cache["fails"] = cache.get("fails", 0) + 1
-        if cache.get("session"):
-            cache["session"].close()
+        session = cache.get("session")  # read once: another thread may clear it
+        if session:
+            session.close()
             cache["session"] = None
         if not getattr(err, "hold_armed", False):
             self._arm_hold(cache)       # the session did not arm it already
@@ -1152,8 +1157,9 @@ class Plugin(indigo.PluginBase):
         connected, stays or goes Unreachable at once."""
         cache["poll_ok"] = False
         cache["fails"] = cache.get("fails", 0) + 1
-        if cache.get("session"):
-            cache["session"].close()        # sign in afresh at the next check
+        session = cache.get("session")  # read once: another thread may clear it
+        if session:
+            session.close()             # sign in afresh at the next check
             cache["session"] = None
         was_connected = (device.states.get("status") == "Connected")
         if was_connected and cache["fails"] < CONTROLLER_FAILS_BEFORE_UNREACHABLE:
@@ -2214,7 +2220,9 @@ class Plugin(indigo.PluginBase):
                                         f"power ({rec['maybe']}), but nothing the switch "
                                         f"reports shows that it happened after the request "
                                         f"rather than just before it. A device that is back "
-                                        f"within about a minute always reads this way.{still} "
+                                        f"within about a minute, or a minute and a half when "
+                                        f"the controller is slow to answer, reads this "
+                                        f"way.{still} "
                                         f"If the device is still stuck, run the action again.")
                 elif not rec["seen_poll"]:
                     self.logger.warning(f"Power Cycle PoE Port: the plugin could not check "
