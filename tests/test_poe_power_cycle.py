@@ -264,8 +264,8 @@ def test_a_new_connect_time_is_proof_and_a_change_is_only_may_have():
     before = PP.port_snapshot(switch_row(), 2, list(clients().values()), 1990)   # 10 s old
     cl = aged(70)
     assert PP.drop_evidence(before, PP.port_snapshot(snap(**NO_CON), 2, cl, 2060), 2000) == ("", False)
-    moved = snap(last_connection={"connected": True, "connected_at": 2045.0})
-    assert PP.drop_evidence(before, PP.port_snapshot(moved, 2, cl, 2060), 2000) \
+    moved = snap(last_connection={"connected": True, "connected_at": 2065.0})
+    assert PP.drop_evidence(before, PP.port_snapshot(moved, 2, aged(100), 2090), 2000) \
         == ("the link came up again after the request", True)
     # Third review: a change from the reading before is never proof by itself,
     # however recent that reading, because its figures can be 30 s old.
@@ -299,9 +299,10 @@ def test_a_counter_rise_whose_link_came_back_before_the_request_is_not_proof():
 
 def test_a_genuine_cycle_is_still_proof_from_the_ports_uptime():
     before = PP.port_snapshot(snap(link_down_count=5, uptime=500, **NO_CON), 2, [], 1000)
-    # Reads sent at 1060, answered at 1062: up for 10 s, so it came up after
-    # 1060 - 30 - 10 = 1020, well after the request at 1003.
-    after = PP.port_snapshot(snap(link_down_count=6, uptime=10, **NO_CON), 2, [], 1060, 1062)
+    # Reads sent at 1090, answered at 1092: up for 10 s on figures up to 30 s
+    # old, so it came up after 1090 - 30 - 10 = 1050, more than 30 s after
+    # the request at 1003 (back about 77 s after it).
+    after = PP.port_snapshot(snap(link_down_count=6, uptime=10, **NO_CON), 2, [], 1090, 1092)
     assert PP.drop_evidence(before, after, 1003) == ("the port's link started again after the request", True)
     assert PP.is_back(after)
 
@@ -324,13 +325,13 @@ def test_the_came_back_before_check_uses_the_answer_time():
 
 
 def test_a_connect_time_that_has_not_moved_is_not_proof():
-    # A switch clock running fast: the reading before already says 2040, after
+    # A switch clock running fast: the reading before already says 2070, after
     # the request at 2000. The same time again afterwards shows nothing new.
-    con = {"last_connection": {"connected": True, "connected_at": 2040.0}}
+    con = {"last_connection": {"connected": True, "connected_at": 2070.0}}
     before = PP.port_snapshot(snap(**con), 2, [], 1990)
-    assert PP.drop_evidence(before, PP.port_snapshot(snap(**con), 2, [], 2060), 2000) == ("", False)
-    newer = {"last_connection": {"connected": True, "connected_at": 2041.0}}
-    assert PP.drop_evidence(before, PP.port_snapshot(snap(**newer), 2, [], 2060), 2000)[1] is True
+    assert PP.drop_evidence(before, PP.port_snapshot(snap(**con), 2, [], 2100), 2000) == ("", False)
+    newer = {"last_connection": {"connected": True, "connected_at": 2071.0}}
+    assert PP.drop_evidence(before, PP.port_snapshot(snap(**newer), 2, [], 2100), 2000)[1] is True
 
 
 def test_an_answer_time_defaults_to_when_the_reads_went_out():
@@ -350,18 +351,19 @@ def test_a_time_from_before_the_request_is_not_proof():
     # Connected again at 1960, after the old reading but before the request.
     early = snap(last_connection={"connected": True, "connected_at": 1960.0})
     assert PP.drop_evidence(before, PP.port_snapshot(early, 2, aged(160), 2060), 2000) == ("", False)
-    # Within the slack after the request it is not proof (the switch's clock
-    # and the controller's figures may be that far out); beyond it, it is.
-    edge = snap(last_connection={"connected": True, "connected_at": 2000.0 + PP.UPTIME_SLACK_SECONDS})
-    assert PP.drop_evidence(before, PP.port_snapshot(edge, 2, aged(160), 2060), 2000) == ("", False)
-    past = snap(last_connection={"connected": True, "connected_at": 2001.0 + PP.UPTIME_SLACK_SECONDS})
-    assert PP.drop_evidence(before, PP.port_snapshot(past, 2, aged(160), 2060), 2000)[1] is True
-    # Reads sent at 2060: an uptime must be under 60 - 30 = 30 s to have
-    # provably begun after the request.
+    # Within the margin after the request it is not proof (the switch's clock
+    # and the controller's figures may each be 30 s out); beyond it, it is.
+    assert PP.PROOF_MARGIN_SECONDS == 60
+    edge = snap(last_connection={"connected": True, "connected_at": 2000.0 + PP.PROOF_MARGIN_SECONDS})
+    assert PP.drop_evidence(before, PP.port_snapshot(edge, 2, aged(190), 2090), 2000) == ("", False)
+    past = snap(last_connection={"connected": True, "connected_at": 2001.0 + PP.PROOF_MARGIN_SECONDS})
+    assert PP.drop_evidence(before, PP.port_snapshot(past, 2, aged(190), 2090), 2000)[1] is True
+    # Reads sent at 2090: an uptime must be under 90 - 60 = 30 s to have
+    # provably begun more than 30 s after the request.
     for up in (95, 30):
-        assert PP.drop_evidence(before, PP.port_snapshot(snap(uptime=up, **NO_CON), 2, aged(160), 2060),
+        assert PP.drop_evidence(before, PP.port_snapshot(snap(uptime=up, **NO_CON), 2, aged(190), 2090),
                                 2000) == ("", False)
-    assert PP.drop_evidence(before, PP.port_snapshot(snap(uptime=29, **NO_CON), 2, aged(160), 2060), 2000) \
+    assert PP.drop_evidence(before, PP.port_snapshot(snap(uptime=29, **NO_CON), 2, aged(190), 2090), 2000) \
         == ("the port's link started again after the request", True)
 
 
@@ -370,12 +372,12 @@ def test_a_reconnected_client_shows_the_drop_and_a_reading_from_before_shows_not
     before = PP.port_snapshot(switch_row(), 2, cl, 1990)
     later = copy.deepcopy(clients())
     later[HUB_MAC]["uptime"] = 20                       # started again, after the request
-    later[CAM_MAC]["uptime"] = 400000 + 70              # kept counting
-    after = PP.port_snapshot(snap(**NO_CON), 2, list(later.values()), 2060)
+    later[CAM_MAC]["uptime"] = 400000 + 100             # kept counting
+    after = PP.port_snapshot(snap(**NO_CON), 2, list(later.values()), 2090)
     assert PP.drop_evidence(before, after, 2000) == ("the device on the port reconnected after the request", True)
     # The same reconnect on a port whose link has been up since 1000 is the
     # device restarting by itself, not the port losing power.
-    beside = PP.port_snapshot(switch_row(), 2, list(later.values()), 2060)
+    beside = PP.port_snapshot(switch_row(), 2, list(later.values()), 2090)
     assert PP.drop_evidence(before, beside, 2000) == ("", False)
     stale = PP.port_snapshot(snap(link_down_count=9), 2, cl, 1995)
     assert PP.drop_evidence(before, stale, 2000) == ("", False)
@@ -595,9 +597,9 @@ def test_seen_off_then_back_is_one_info_line(monkeypatch):
     poll(p, clock, 20, up=False, poe_enable=False)
     assert p.poe_checks[(SW_MAC, 2)]["maybe"] == "the port's link was down"
     assert not p.poe_checks[(SW_MAC, 2)]["dropped"]
-    # Back with a connect time the switch puts 50 s after the request.
+    # Back with a connect time the switch puts 70 s after the request.
     poll(p, clock, 60, up=True, poe_enable=True,
-         last_connection={"connected": True, "connected_at": 2050.0})
+         last_connection={"connected": True, "connected_at": 2070.0})
     assert lines(p.logger.info)[-1] == ("Power Cycle PoE Port: Port 2 on Server Room US-24 lost "
                                         "power and came back (the link came up again after the "
                                         "request).")
@@ -613,9 +615,9 @@ def test_a_counter_alone_is_only_may_have(monkeypatch):
         poll(p, clock, 60)
     assert lines(p.logger.warning)[-1] == (
         "Power Cycle PoE Port: Port 2 on Server Room US-24 may have lost power (the switch "
-        "counted the link going down), but the switch's figures can be about 30 seconds old, "
-        "so nothing it reports shows whether that came after the request or just before it. "
-        "If the device is still stuck, run the action again.")
+        "counted the link going down), but nothing the switch reports shows that it happened "
+        "after the request rather than just before it. A device that is back within about a "
+        "minute always reads this way. If the device is still stuck, run the action again.")
 
 
 def test_a_counter_rise_on_a_link_up_since_before_the_request_is_no_sign(monkeypatch):
@@ -638,7 +640,7 @@ def test_a_genuine_cycle_is_proved_by_the_ports_uptime(monkeypatch):
     PP.find_port(p.controllers[CTRL_ID]["devices_by_mac"][SW_MAC], 2).update(
         link_down_count=5, uptime=500, last_connection={})
     act(p)
-    poll(p, clock, 60, link_down_count=6, uptime=10)     # up at 2050, at 2020 at the earliest
+    poll(p, clock, 90, link_down_count=6, uptime=10)     # up at 2080, at 2050 at the earliest
     assert lines(p.logger.info)[-1] == ("Power Cycle PoE Port: Port 2 on Server Room US-24 lost "
                                         "power and came back (the port's link started again after "
                                         "the request).")
@@ -667,16 +669,17 @@ def test_off_and_not_back_is_a_warning(monkeypatch):
         poll(p, clock, 60)
     assert lines(p.logger.warning)[-1] == (
         "Power Cycle PoE Port: Port 2 on Server Room US-24 may have lost power (the port's "
-        "link was down), but the switch's figures can be about 30 seconds old, so nothing it "
-        "reports shows whether that came after the request or just before it. The port had "
-        "not come back by the last check. If the device is still stuck, run the action again.")
+        "link was down), but nothing the switch reports shows that it happened after the "
+        "request rather than just before it. A device that is back within about a minute "
+        "always reads this way. The port had not come back by the last check. If the device "
+        "is still stuck, run the action again.")
 
 
 def test_proved_off_and_not_back_is_a_warning(monkeypatch):
     p, session, clock, made = setup(monkeypatch)
     act(p)
-    # The link came up after the request (connect time 2045) without its power.
-    poll(p, clock, 60, poe_enable=False, last_connection={"connected": True, "connected_at": 2045.0})
+    # The link came up after the request (connect time 2070) without its power.
+    poll(p, clock, 90, poe_enable=False, last_connection={"connected": True, "connected_at": 2070.0})
     for _ in range(4):
         poll(p, clock, 60)
     assert lines(p.logger.warning)[-1] == ("Power Cycle PoE Port: Port 2 on Server Room US-24 lost "
@@ -780,8 +783,8 @@ def test_a_drop_seen_against_an_old_reading_is_reported_as_may_have(monkeypatch)
         poll(p, clock, 60)
     warn = lines(p.logger.warning)[-1]
     assert warn.startswith("Power Cycle PoE Port: Port 2 on Server Room US-24 may have lost power "
-                           "(the switch counted the link going down), but the switch's figures "
-                           "can be about 30 seconds old")
+                           "(the switch counted the link going down), but nothing the switch "
+                           "reports shows that it happened after the request")
     assert not p.poe_checks
 
 
@@ -973,8 +976,8 @@ def test_a_poll_caught_mid_way_by_a_refusal_does_not_sign_in(monkeypatch):
     live = p._session_for(ctrl)                          # the poll signs in
     assert CountingSession.sign_ins == 1
     p._login_refused(ctrl, cache, API.UniFiLoginRefused(429))   # an action's sign-in refused
-    with pytest.raises(API.UniFiSignInHeld):
-        live.get_clients()                               # the poll's next read
+    with pytest.raises((API.UniFiSignInHeld, API.UniFiNotSent)):
+        live.get_clients()                               # the poll's next read: closed, held
     with pytest.raises(API.UniFiSignInHeld):
         p._session_for(ctrl)
     assert CountingSession.sign_ins == 1
@@ -1211,7 +1214,7 @@ def test_a_request_that_was_not_sent_is_not_counted_or_watched(monkeypatch):
     act(p)
     assert lines(p.logger.error) == [
         "Power Cycle PoE Port: port 2 on Server Room US-24 was not power-cycled, because nothing "
-        "reached the controller (the connection to the controller had been closed)."]
+        "the switch could act on was sent (the connection to the controller had been closed)."]
     assert lines(p.logger.warning) == [] and lines(p.logger.info) == []
     assert not p.poe_checks and not p.poe_refused_at
     assert p.poe_requests.get((SW_MAC, 2)) == []
@@ -1404,7 +1407,7 @@ def test_a_sign_in_that_fails_after_a_401_is_not_counted_or_watched(monkeypatch)
     act(p)
     assert lines(p.logger.error) == [
         "Power Cycle PoE Port: port 2 on Server Room US-24 was not power-cycled, because nothing "
-        "reached the controller (the sign-in after a 401 failed (login failed: HTTP 502))."]
+        "the switch could act on was sent (the sign-in after a 401 failed (login failed: HTTP 502))."]
     assert not p.poe_checks and not p.poe_refused_at
     assert p.poe_requests.get((SW_MAC, 2)) == []
     assert not p.controllers[CTRL_ID].get("refusals")
@@ -1551,3 +1554,271 @@ def test_the_poll_clears_the_wait_under_the_hold_lock(monkeypatch):
     cache.writes.clear()
     p._arm_hold(cache)
     assert cache.writes and all(held for _, held in cache.writes)
+
+
+# ── re-review of the third: a margin for both the figures' age and the clock ──
+
+def _self_dropped(after_port, clients_after=None, polled=2060.0):
+    """Before: ldc 5, link up 500 s, read at 1990. The request at 2000."""
+    before = PP.port_snapshot(snap(link_down_count=5, uptime=500, **NO_CON), 2,
+                              list(clients().values()), 1990)
+    after = PP.port_snapshot(snap(link_down_count=6, **after_port), 2,
+                             clients_after if clients_after is not None else aged(70), polled, polled + 1)
+    return PP.drop_evidence(before, after, 2000)
+
+
+@pytest.mark.parametrize("age", [25, 29])
+def test_a_link_that_dropped_by_itself_just_before_is_only_may_have(age):
+    # The camera dropped on its own at 1990 and relinked at 2008. Reads sent
+    # at 2060 return figures `age` seconds old, so its uptime is 2060 - age - 2008.
+    uptime = 2060 - age - 2008
+    assert _self_dropped({"uptime": uptime, **NO_CON}) == ("the switch counted the link going down", False)
+    # The same for the device on the port, which reconnected at 2008 too.
+    later = copy.deepcopy(clients())
+    later[HUB_MAC]["uptime"] = uptime
+    later[CAM_MAC]["uptime"] = 400000 + 70
+    assert _self_dropped(dict(NO_CON), list(later.values())) == \
+        ("the switch counted the link going down", False)
+
+
+def test_a_switch_clock_28_s_fast_is_only_may_have():
+    # Relinked at 2008 by itself, reported as 2036 by a clock 28 s fast.
+    con = {"last_connection": {"connected": True, "connected_at": 2036.0}}
+    assert _self_dropped(con) == ("the switch counted the link going down", False)
+
+
+@pytest.mark.parametrize("polled,age", [(2090, 0), (2120, 25)])
+def test_a_link_back_70_s_after_the_request_is_proof(polled, age):
+    uptime = polled - age - 2070                         # back at 2070
+    assert _self_dropped({"uptime": uptime, **NO_CON}, polled=polled) == \
+        ("the port's link started again after the request", True)
+    con = {"last_connection": {"connected": True, "connected_at": 2070.0}}
+    assert _self_dropped(con, polled=polled) == ("the link came up again after the request", True)
+
+
+def test_a_connect_time_in_milliseconds_is_read_as_seconds():
+    T = 1_765_000_000.0                                  # a real epoch: December 2025
+    ms = {"last_connection": {"connected": True, "connected_at": int((T + 70) * 1000)}}
+    assert PP.port_snapshot(snap(**ms), 2, [], T + 90)["connected_at"] == T + 70
+    secs = {"last_connection": {"connected": True, "connected_at": T + 70}}
+    assert PP.port_snapshot(snap(**secs), 2, [], T + 90)["connected_at"] == T + 70
+    assert PP.port_snapshot(snap(**NO_CON), 2, [], T + 90)["connected_at"] is None
+    before = PP.port_snapshot(snap(last_connection={"connected": True,
+                                                    "connected_at": int((T - 900) * 1000)}),
+                              2, [], T - 10)
+    assert before["connected_at"] == T - 900
+    assert PP.drop_evidence(before, PP.port_snapshot(snap(**ms), 2, [], T + 90), T) == \
+        ("the link came up again after the request", True)
+    # Up since before the request, sent in milliseconds: nothing. Read as
+    # seconds it would be centuries after the request, and proof.
+    early = {"link_down_count": 3,
+             "last_connection": {"connected": True, "connected_at": int((T - 40) * 1000)}}
+    assert PP.drop_evidence(before, PP.port_snapshot(snap(**early), 2, [], T + 90), T) == ("", False)
+
+
+# ── re-review: one session lock per controller ──────────────────────────────
+
+def test_a_slow_controller_does_not_hold_up_another(monkeypatch):
+    import threading as _t
+    p, session, clock, made = setup(monkeypatch)
+    OTHER = CTRL_ID + 1
+    for cid in (CTRL_ID, OTHER):
+        p.controllers[cid] = {"session": None}
+    release = _t.Event()
+
+    class PerHost(API.UniFiSession):
+        def _sign_in(self):
+            if self.host == "slow":
+                release.wait(5)
+            self.session = MagicMock()
+            return True
+    del p._session_for
+    p._resolve_creds = lambda dev: ("slow" if dev.id == CTRL_ID else "fast", "u", "p", 443, False)
+    monkeypatch.setattr(MOD, "UniFiSession", PerHost)
+    a = _t.Thread(target=p._session_for, args=(types.SimpleNamespace(id=CTRL_ID),))
+    a.start()
+    _t.Event().wait(0.1)                                 # A is now signing in, slowly
+    got = []
+    b = _t.Thread(target=lambda: got.append(p._session_for(types.SimpleNamespace(id=OTHER))))
+    b.start()
+    b.join(1.0)
+    finished = not b.is_alive()
+    release.set()
+    a.join(5)
+    b.join(5)
+    assert finished, "controller B waited for controller A's sign-in"
+    assert got and got[0].host == "fast"
+    assert p._session_lock_for(CTRL_ID) is p._session_lock_for(CTRL_ID)
+    assert p._session_lock_for(CTRL_ID) is not p._session_lock_for(OTHER)
+
+
+# ── re-review: test gaps ────────────────────────────────────────────────────
+
+class LoginResp:
+    def __init__(self, status):
+        self.status_code = status
+        self.headers = {"x-csrf-token": "t"}
+
+
+def fake_requests(monkeypatch, status=200, wait=None):
+    """requests.Session as the real _sign_in sees it: its POST answers
+    `status`, after `wait` (an Event) is set if one is given."""
+    made = []
+
+    class FakeHTTP:
+        def __init__(self):
+            self.headers = {}
+            self.verify = None
+            self.closed = False
+            made.append(self)
+
+        def post(self, *a, **k):
+            if wait is not None:
+                wait.wait(5)
+            return LoginResp(status)
+
+        def close(self):
+            self.closed = True
+    # Only Session: anything else the module reaches for still fails.
+    monkeypatch.setattr(API, "requests", types.SimpleNamespace(Session=FakeHTTP))
+    return made
+
+
+def bare_session():
+    s = API.UniFiSession("host", "u", "p")
+    s.unifi_os = True
+    return s
+
+
+@pytest.mark.parametrize("status,error", [(502, API.UniFiError), (429, API.UniFiLoginRefused)])
+def test_a_failed_sign_in_leaves_no_session_in_place(monkeypatch, status, error):
+    made = fake_requests(monkeypatch, status)
+    s = bare_session()
+    with pytest.raises(error):
+        s.login()
+    assert s.session is None and len(made) == 1
+    old = MagicMock()
+    s.session = old                                      # an expired one, replaced after a 401
+    s._failed_at = None
+    with pytest.raises(error):
+        s.login(replacing=old)
+    assert s.session is old
+
+
+def test_a_good_sign_in_puts_the_session_in_place(monkeypatch):
+    made = fake_requests(monkeypatch, 200)
+    s = bare_session()
+    assert s.login() is True
+    assert s.session is made[0] and made[0].headers["X-CSRF-Token"] == "t"
+
+
+def test_a_refusal_the_session_armed_is_not_armed_again_by_the_poll(monkeypatch):
+    p, session, clock, made = setup(monkeypatch)
+    cache = p.controllers[CTRL_ID]
+    cache["session"] = None
+    ctrl = MOD.indigo.devices[CTRL_ID]
+
+    class Refused(API.UniFiSession):
+        def _sign_in(self):
+            raise API.UniFiLoginRefused(429)
+    del p._session_for
+    p._resolve_creds = lambda dev: ("host", "u", "p", 443, False)
+    monkeypatch.setattr(MOD, "UniFiSession", Refused)
+    p._poll_controller(ctrl)
+    assert cache["refusals"] == 1
+    assert cache["login_hold_until"] - cache["hold_armed_at"] == MOD.login_hold_seconds(1)
+
+
+def test_the_session_arms_the_wait_itself_before_anyone_else_can_try(monkeypatch):
+    p, session, clock, made = setup(monkeypatch)
+    cache = p.controllers[CTRL_ID]
+    cache["session"] = None
+
+    class Refused(API.UniFiSession):
+        def _sign_in(self):
+            raise API.UniFiLoginRefused(429)
+    del p._session_for
+    p._resolve_creds = lambda dev: ("host", "u", "p", 443, False)
+    monkeypatch.setattr(MOD, "UniFiSession", Refused)
+    with pytest.raises(API.UniFiLoginRefused) as caught:
+        p._session_for(types.SimpleNamespace(id=CTRL_ID))
+    assert caught.value.hold_armed is True
+    assert cache["refusals"] == 1 and p._hold_left(cache)   # armed with nobody calling _login_refused
+    with pytest.raises(API.UniFiSignInHeld):
+        cache["session"].login()
+
+
+def test_a_failed_first_sign_in_before_a_command_is_not_sent():
+    s = bare_session()
+    s.base = "https://host"
+
+    def fails():
+        raise API.UniFiError("login failed: HTTP 502")
+    s._sign_in = fails
+    with pytest.raises(API.UniFiNotSent) as caught:
+        s._post_command({"cmd": "restart", "mac": AP_MAC})
+    assert str(caught.value) == "the sign-in before sending failed (login failed: HTTP 502)"
+    ok, msg = s.command(AP_MAC, "restart")
+    assert not ok and "the sign-in before sending failed" in msg
+
+
+# ── re-review: a failed sign-in is shared, and a closed session stays closed ─
+
+def test_a_thread_that_waited_for_a_failed_sign_in_gets_the_failure():
+    import threading as _t
+    import time as _time
+    s = bare_session()
+    old = MagicMock()
+    s.session = old
+    tries = []
+
+    def slow_fail():
+        tries.append(1)
+        _time.sleep(0.2)
+        raise API.UniFiError("login failed: HTTP 502")
+    s._sign_in = slow_fail
+    gate = _t.Barrier(2)
+    errors = []
+
+    def run():
+        gate.wait()
+        try:
+            s.login(replacing=old)
+        except API.UniFiError as err:
+            errors.append(str(err))
+    threads = [_t.Thread(target=run) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(5)
+    assert len(tries) == 1
+    assert sorted(errors) == ["login failed: HTTP 502",
+                              "the sign-in had just failed (login failed: HTTP 502)"]
+    with pytest.raises(API.UniFiError):                  # a later try is a real one
+        s.login(replacing=old)
+    assert len(tries) == 2
+
+
+def test_a_session_closed_during_its_sign_in_stays_closed(monkeypatch):
+    import threading as _t
+    release = _t.Event()
+    made = fake_requests(monkeypatch, 200, wait=release)
+    s = bare_session()
+    errors = []
+
+    def run():
+        try:
+            s.login()
+        except API.UniFiError as err:
+            errors.append(err)
+    t = _t.Thread(target=run)
+    t.start()
+    _t.Event().wait(0.1)                                 # the sign-in is under way
+    s.close()                                            # the poll thread gives up on it
+    release.set()
+    t.join(5)
+    assert s.session is None and made[0].closed
+    assert len(errors) == 1 and isinstance(errors[0], API.UniFiNotSent)
+    with pytest.raises(API.UniFiNotSent):
+        s.login()                                        # and it is never signed in again
+    assert len(made) == 1

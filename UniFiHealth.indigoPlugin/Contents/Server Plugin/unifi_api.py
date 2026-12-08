@@ -9,6 +9,10 @@
 # Date:        07-12-2026
 # Version:     1.6
 #
+# v1.6 (08-12-2026, re-review): a sign-in that fails without a refusal is
+#   noted, and a thread that was waiting for it gets the same failure instead
+#   of trying again at once; close() marks the session closed, so a sign-in
+#   under way when it is closed cannot bring it back.
 # v1.6 (07-12-2026, third review): one sign-in at a time (a lock in login());
 #   a thread that waited uses the session the first one got; a refusal arms
 #   the caller's wait (on_refused) before the lock is let go; a new session is
@@ -50,6 +54,7 @@
 # against a UniFi OS 4 / Network 9 UDR on 30-May-2026.
 
 import threading
+import time
 
 import requests
 import urllib3
@@ -141,6 +146,15 @@ class UniFiSession:
         # v1.6: one sign-in at a time. The poll and an action can meet a 401
         # together; the second to get the lock uses the first one's session.
         self._sign_in_lock = threading.Lock()
+        # v1.6: when the last sign-in failed without a refusal (time.monotonic)
+        # and why. A thread that asked to sign in before then and waited for
+        # the lock gets that failure rather than a second try straight away.
+        self._failed_at = None
+        self._failed_why = ""
+        # v1.6: set by close(), for good. Guarded by _state_lock, which is
+        # never held across the network, so close() does not wait for a sign-in.
+        self._closed = False
+        self._state_lock = threading.Lock()
 
     def _log(self, message, level="debug"):
         if self.logger:
@@ -178,11 +192,18 @@ class UniFiSession:
         lock, another thread has already put a different session in place,
         that one is used and nothing is sent. Otherwise the caller's
         sign_in_allowed is asked, and a refusal is handed to on_refused before
-        the lock is let go, so a thread that waited sees the wait armed."""
+        the lock is let go, so a thread that waited sees the wait armed. A
+        sign-in that failed without a refusal after this thread asked is handed
+        back to it as it is, and a closed session is never signed in again."""
+        asked_at = time.monotonic()
         with self._sign_in_lock:
+            if self._closed:
+                raise UniFiNotSent("the connection to the controller had been closed")
             current = self.session
             if current is not None and current is not replacing:
                 return True             # signed in by another thread meanwhile
+            if self._failed_at is not None and self._failed_at >= asked_at:
+                raise UniFiError(f"the sign-in had just failed ({self._failed_why})")
             if self.sign_in_allowed is not None and not self.sign_in_allowed():
                 raise UniFiSignInHeld()
             try:
@@ -191,6 +212,12 @@ class UniFiSession:
                 if self.on_refused is not None:
                     self.on_refused(err)
                     err.hold_armed = True
+                raise
+            except UniFiNotSent:
+                raise                   # closed meanwhile: not a failed sign-in
+            except Exception as err:
+                self._failed_at = time.monotonic()
+                self._failed_why = str(err)
                 raise
 
     def _sign_in(self):
@@ -215,7 +242,15 @@ class UniFiSession:
         csrf = r.headers.get("x-csrf-token") or r.headers.get("X-CSRF-Token")
         if csrf:
             http.headers["X-CSRF-Token"] = csrf
-        self.session = http
+        with self._state_lock:
+            if not self._closed:
+                self.session = http
+        if self.session is not http:
+            try:
+                http.close()
+            except Exception:
+                pass
+            raise UniFiNotSent("the connection to the controller was closed during the sign-in")
         self._log("login OK")
         return True
 
@@ -719,9 +754,12 @@ class UniFiSession:
         return True, f"changed from {describe_tx_power(was, was_power)} to {describe_tx_power(mode, power)}"
 
     def close(self):
-        if self.session:
+        """Close for good: a sign-in under way cannot put a session back."""
+        with self._state_lock:
+            self._closed = True
+            http, self.session = self.session, None
+        if http:
             try:
-                self.session.close()
+                http.close()
             except Exception:
                 pass
-            self.session = None

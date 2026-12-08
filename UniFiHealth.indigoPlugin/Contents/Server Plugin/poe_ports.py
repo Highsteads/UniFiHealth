@@ -23,6 +23,10 @@
 #   'may have', or nothing at all when the port's own uptime or connect time
 #   shows its link has been up since before the request. A reading is also
 #   dated by when its answer came (answered_at), for that check.
+#   Re-review of the third: the figures' age and the clock difference can
+#   each use up the 30 s, so a time counts as proof only when it falls more
+#   than PROOF_MARGIN_SECONDS (60) after the request. A connect time sent in
+#   milliseconds is turned into seconds.
 #
 # Field names, from three sources that agree:
 #   * the live UDR7 (UniFi Network 11), stat/device read on 07-12-2026: each
@@ -43,10 +47,20 @@
 # not use.
 
 # How old the controller's figures may be when it hands them over, and the
-# slack allowed between its clock and this Mac's. A port's uptime and connect
-# time are judged with this margin, so only a link that came back more than
-# about 30 s after the request counts as proof that the request cut its power.
+# most its clock may be out from this Mac's.
 UPTIME_SLACK_SECONDS = 30
+
+# Either of those can use up the slack on its own, so a port's uptime, a
+# device's uptime or a connect time counts as proof that the request cut the
+# power only when it shows the link came back more than this long after the
+# request. A device that is back sooner reads "may have lost power". No margin
+# rules out a link that dropped by itself just before the request and came
+# back after it: that reads the same as a power cut.
+PROOF_MARGIN_SECONDS = 2 * UPTIME_SLACK_SECONDS
+
+# A connect time above this is in milliseconds, not seconds (1e11 s is in the
+# year 5138; 1e11 ms is March 1973).
+_MILLISECONDS_ABOVE = 1e11
 
 # The controller's refusal codes, in plain words. InvalidTargetPort was measured
 # on 07-12-2026: a US-24-250W refused port 20 (link down, poe_mode auto,
@@ -256,10 +270,19 @@ def port_snapshot(device_row, port_idx, clients, polled_at, answered_at=None):
         "up":              port.get("up"),
         "poe_enable":      port.get("poe_enable"),
         "link_down_count": _as_int(port.get("link_down_count")),
-        "connected_at":    _as_float(last.get("connected_at")),
+        "connected_at":    _epoch_seconds(last.get("connected_at")),
         "port_uptime":     _as_float(port.get("uptime")),
         "clients":         client_uptimes,
     }
+
+
+def _epoch_seconds(value):
+    """A connect time in seconds, whether the controller sent seconds or
+    milliseconds; None when there is none."""
+    t = _as_float(value)
+    if t is not None and t > _MILLISECONDS_ABOVE:
+        t /= 1000.0
+    return t
 
 
 def can_watch(before):
@@ -275,13 +298,14 @@ def _began_after(uptime, read_from, sent_at):
     """True when an uptime provably began after the request: a link or a
     client that came up since.
 
-    read_from is when the poll's reads were sent, so the figure describes some
-    moment after it, and the controller's own figure may be a few seconds old,
-    hence UPTIME_SLACK_SECONDS. The start is at least read_from - slack -
-    uptime, which must fall after sent_at."""
+    read_from is when the poll's reads were sent. The figure may be up to
+    UPTIME_SLACK_SECONDS old, so the start is at least read_from - slack -
+    uptime; that must fall a further slack after sent_at, so a link that came
+    back within that time of the request is never proof (PROOF_MARGIN_SECONDS
+    in all)."""
     if uptime is None:
         return False
-    return uptime < (read_from - sent_at) - UPTIME_SLACK_SECONDS
+    return uptime < (read_from - sent_at) - PROOF_MARGIN_SECONDS
 
 
 def _up_since_before(after, sent_at):
@@ -316,8 +340,9 @@ def drop_evidence(before, after, sent_at):
 
     Nothing counts when the port's own uptime or connect time shows its link
     has been up since before the request. sure is True only for a time the
-    switch reports that falls more than UPTIME_SLACK_SECONDS after the request
-    (the link came up, or a device reconnected). A change from `before` (the
+    switch reports that falls more than PROOF_MARGIN_SECONDS after the request
+    (the link came up, or a device reconnected), allowing for figures up to
+    30 s old and a clock up to 30 s out. A change from `before` (the
     link down, the power off, the link-down counter higher) is never sure: the
     figures in `before` can be up to that margin old, so the change may have
     come just before the request.
@@ -328,7 +353,7 @@ def drop_evidence(before, after, sent_at):
         return "", False
     after_at = after.get("polled_at", 0)
     b_con, a_con = before.get("connected_at"), after.get("connected_at")
-    if (a_con is not None and a_con > sent_at + UPTIME_SLACK_SECONDS
+    if (a_con is not None and a_con > sent_at + PROOF_MARGIN_SECONDS
             and (b_con is None or a_con > b_con)):
         return "the link came up again after the request", True
     if _began_after(after.get("port_uptime"), after_at, sent_at):

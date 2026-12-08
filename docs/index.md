@@ -20,7 +20,7 @@ It talks straight to your UniFi **controller**, the UniFi Network application th
 - **Tells you who is home.** Any device you choose, such as a phone, can have a home or away state, and a phone can combine Wi-Fi with its own location to say "away" within seconds of leaving.
 - **Sends one Pushover message with the cause** — an access point restarted, or the controller stopped answering — if you use the Pushover plugin.
 - **Restarts an access point, or flashes its light** so you can find it, from an Indigo action.
-- **Power-cycles a PoE port** on a UniFi switch, to restart a stuck camera or hub without a ladder, and then checks that the port really did lose power.
+- **Power-cycles a PoE port** on a UniFi switch, to restart a stuck camera or hub without a ladder, then checks what the switch reports afterwards, and says plainly when that cannot prove the port lost power.
 
 ## Where to go next
 

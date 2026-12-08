@@ -21,7 +21,7 @@ This plugin lets [Indigo](https://www.indigodomo.com) keep an eye on a UniFi Wi-
 - **Tells you who is home.** A phone you choose has a home or away state, and with Apple Home passing on the phone's location it can say "away" within seconds of leaving.
 - **Sends one Pushover message with the cause** when an access point restarts or the controller shows **Unreachable**, if you use the Pushover plugin.
 - **Restarts an access point, flashes its light** so you can find it, **or sets a band's transmit power**, from an Indigo action.
-- **Power-cycles a PoE port** on a UniFi switch or gateway, to restart a stuck camera or hub without a ladder, and then checks that the port really did lose power.
+- **Power-cycles a PoE port** on a UniFi switch or gateway, to restart a stuck camera or hub without a ladder, then checks what the switch reports afterwards, and says plainly when that cannot prove the port lost power.
 
 ## What it works with
 

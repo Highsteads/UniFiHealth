@@ -23,14 +23,18 @@
 #   controller refuses sign-ins or is not answering. A refused request counts
 #   toward the five-minute wait. Proof of a drop is a time the switch itself
 #   reports: the port's connect time, its link uptime or a device's uptime
-#   showing the link came back more than about 30 s after the request (the
-#   controller's figures can be that old, and its clock that far out). A link
-#   seen down where it was up before, the power off or the link-down counter
-#   higher is only "may have", because the reading before can be that old too;
-#   it counts for nothing when the port's uptime or connect time shows its link
-#   has been up since before the request. So a device that comes back within
-#   about 30 s reads "may have lost power". A check with no answer since the
-#   request says it could not check. Nothing signs in during the wait after a
+#   showing the link came back more than 60 s after the request (the
+#   controller's figures can be 30 s old, and its clock 30 s out, and either
+#   can use up 30 s alone). A link seen down where it was up before, the power
+#   off or the link-down counter higher is only "may have", because the
+#   reading before can be old too; it counts for nothing when the port's uptime
+#   or connect time shows its link has been up since before the request. So a
+#   device that comes back within about a minute reads "may have lost power",
+#   and no rule can rule out a link that dropped by itself just before the
+#   request. A connect time sent in milliseconds is read as such. How the
+#   connect time and port uptime move across a PoE cycle is not yet seen on a
+#   live switch. A check with no answer since the request says it could not
+#   check. Nothing signs in during the wait after a
 #   refused sign-in: the session asks before every sign-in (unifi_api 1.6
 #   sign_in_allowed), and the access point actions, Set Access Point Transmit Power, the
 #   minimum RSSI menu items and Test Connection all wait and arm the wait on a
@@ -50,7 +54,11 @@
 #   Third review: one sign-in at a time per controller (unifi_api 1.6), so
 #   two threads that meet a 401 together sign in once; a sign-in that fails
 #   without a refusal before or after a 401 makes the request "not sent"; the
-#   poll clears the wait and arms it under one lock.
+#   poll clears the wait and arms it under one lock. Re-review: each
+#   controller has its own session lock; a sign-in that fails is reused by a
+#   thread that was waiting for it rather than tried again at once, and a
+#   session closed during a sign-in stays closed (unifi_api 1.6); a request
+#   that is not sent is logged as "nothing the switch could act on was sent".
 #
 # v0.10.1 (26-11-2026): A FAILED TEST ON AN UNUSED INTERNET PORT IS NOT THE
 #   LINE'S RESULT. A gateway with two internet ports tests both in one run,
@@ -592,9 +600,11 @@ def ap_model_name(code):
 
 class Plugin(indigo.PluginBase):
     # v0.11.0: one plugin instance runs, so class-level locks are its own.
-    # _session_lock: making a controller session. _hold_lock: arming and
-    # clearing the sign-in wait. Taken in that order, never the reverse.
-    _session_lock = threading.RLock()
+    # Each controller has its own session lock (_session_lock_for), so a
+    # controller that is slow to sign in holds up nobody else's. _hold_lock:
+    # arming and clearing the sign-in wait, never held across the network.
+    # Taken in that order (a session lock, then _hold_lock), never the reverse.
+    _locks_guard = threading.Lock()
     _hold_lock = threading.RLock()
 
 
@@ -924,11 +934,20 @@ class Plugin(indigo.PluginBase):
         verify = p.get("ssl_verify", False)
         return host, user, pw, port, verify
 
+    def _session_lock_for(self, controller_id):
+        """This controller's session lock, made on first use."""
+        with self._locks_guard:
+            locks = getattr(self, "_session_locks", None)
+            if locks is None:
+                locks = self._session_locks = {}
+            return locks.setdefault(controller_id, threading.RLock())
+
     def _session_for(self, device):
         cache = self.controllers[device.id]
-        # v0.11.0: one thread at a time makes a session. The poll and an action
-        # that both find none would otherwise both sign in.
-        with self._session_lock:
+        # v0.11.0: one thread at a time makes a session for each controller.
+        # The poll and an action that both find none would otherwise both sign
+        # in; another controller's threads are not held up.
+        with self._session_lock_for(device.id):
             if cache["session"] is None:
                 if self._hold_left(cache):
                     raise UniFiSignInHeld()
@@ -2086,7 +2105,7 @@ class Plugin(indigo.PluginBase):
             outcome, detail = "unknown", f"the controller did not answer ({err})"
         if outcome == "not sent":
             self.logger.error(f"{title}: port {idx} on {where} was not power-cycled, because "
-                              f"nothing reached the controller ({detail}).")
+                              f"nothing the switch could act on was sent ({detail}).")
             return
         if outcome == "refused":
             self.poe_refused_at[key] = self._now()
@@ -2192,11 +2211,11 @@ class Plugin(indigo.PluginBase):
                     still = ("" if rec.get("back", True) else
                              " The port had not come back by the last check.")
                     self.logger.warning(f"Power Cycle PoE Port: {port_words} may have lost "
-                                        f"power ({rec['maybe']}), but the switch's figures can "
-                                        f"be about {poe_ports.UPTIME_SLACK_SECONDS} seconds "
-                                        f"old, so nothing it reports shows whether that came "
-                                        f"after the request or just before it.{still} If the "
-                                        f"device is still stuck, run the action again.")
+                                        f"power ({rec['maybe']}), but nothing the switch "
+                                        f"reports shows that it happened after the request "
+                                        f"rather than just before it. A device that is back "
+                                        f"within about a minute always reads this way.{still} "
+                                        f"If the device is still stuck, run the action again.")
                 elif not rec["seen_poll"]:
                     self.logger.warning(f"Power Cycle PoE Port: the plugin could not check "
                                         f"whether port {rec['port']} on {rec['where']} lost "
