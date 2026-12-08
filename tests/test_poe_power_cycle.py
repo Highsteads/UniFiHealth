@@ -260,13 +260,16 @@ def aged(seconds):
 NO_CON = {"last_connection": {}}         # a switch that does not report a connect time
 
 
-def test_a_new_connect_time_is_proof_and_a_change_is_only_may_have():
+def test_a_new_connect_time_and_a_change_are_only_may_have():
     before = PP.port_snapshot(switch_row(), 2, list(clients().values()), 1990)   # 10 s old
     cl = aged(70)
     assert PP.drop_evidence(before, PP.port_snapshot(snap(**NO_CON), 2, cl, 2060), 2000) == ("", False)
+    # 0.11.1: a connect time is when the controller noticed the device again
+    # (measured 100 s late on 08-12-2026), so even one well after the request
+    # is only "may have".
     moved = snap(last_connection={"connected": True, "connected_at": 2065.0})
     assert PP.drop_evidence(before, PP.port_snapshot(moved, 2, aged(100), 2090), 2000) \
-        == ("the link came up again after the request", True)
+        == ("the link came up again around the time of the request", False)
     # Third review: a change from the reading before is never proof by itself,
     # however recent that reading, because its figures can be 30 s old.
     for over, words in [({"link_down_count": 1}, "the switch counted the link going down"),
@@ -276,13 +279,15 @@ def test_a_new_connect_time_is_proof_and_a_change_is_only_may_have():
             == (words, False)
 
 
-def test_a_change_counts_for_nothing_when_the_link_has_been_up_since_before_the_request():
+def test_an_old_connect_time_does_not_hide_a_change():
     before = PP.port_snapshot(switch_row(), 2, list(clients().values()), 1990)
     cl = aged(70)
-    # The port's connect time (1000) says its link has been up all along.
-    for over in [{"link_down_count": 1}, {"poe_enable": False}]:
-        assert PP.drop_evidence(before, PP.port_snapshot(snap(**over), 2, cl, 2060), 2000) == ("", False)
-    # A link that is down has no connect time to go by: the change stands.
+    # 0.11.1: the port's connect time (1000) can stay that old across a real
+    # cycle until the controller next notices the device, so it rules nothing out.
+    assert PP.drop_evidence(before, PP.port_snapshot(snap(link_down_count=1), 2, cl, 2060), 2000) \
+        == ("the switch counted the link going down", False)
+    assert PP.drop_evidence(before, PP.port_snapshot(snap(poe_enable=False), 2, cl, 2060), 2000) \
+        == ("the port was not supplying power", False)
     assert PP.drop_evidence(before, PP.port_snapshot(snap(up=False), 2, cl, 2060), 2000) \
         == ("the port's link was down", False)
 
@@ -296,6 +301,14 @@ def test_a_counter_rise_whose_link_came_back_before_the_request_is_not_proof():
     assert PP.drop_evidence(before, after, 1003) == ("", False)
     assert not PP.drop_evidence(before, after, 1003)[1]
 
+
+
+def test_a_port_that_reads_down_is_not_ruled_out_by_an_old_uptime():
+    # A switch may leave the last uptime on a port whose link is down. That
+    # figure says nothing about now, so the drop must still show.
+    before = PP.port_snapshot(snap(link_down_count=5, uptime=500, **NO_CON), 2, [], 1000)
+    after = PP.port_snapshot(snap(up=False, link_down_count=5, uptime=500, **NO_CON), 2, [], 1023)
+    assert PP.drop_evidence(before, after, 1003) == ("the port's link was down", False)
 
 def test_a_genuine_cycle_is_still_proof_from_the_ports_uptime():
     before = PP.port_snapshot(snap(link_down_count=5, uptime=500, **NO_CON), 2, [], 1000)
@@ -316,22 +329,21 @@ def test_the_came_back_before_check_uses_the_answer_time():
     assert PP.drop_evidence(before, later, 1003) == ("the switch counted the link going down", False)
     sooner = PP.port_snapshot(snap(link_down_count=6, uptime=25, **NO_CON), 2, [], 1023, 1027)
     assert PP.drop_evidence(before, sooner, 1003) == ("", False)
-    # A connect time is the controller's clock: 30 s of slack before the request.
-    edge = snap(link_down_count=6, last_connection={"connected": True, "connected_at": 973.0})
-    assert PP.drop_evidence(before, PP.port_snapshot(edge, 2, [], 1023), 1003) \
+    # A connect time before the request rules nothing out (0.11.1).
+    gone = snap(link_down_count=6, last_connection={"connected": True, "connected_at": 900.0})
+    assert PP.drop_evidence(before, PP.port_snapshot(gone, 2, [], 1023), 1003) \
         == ("the switch counted the link going down", False)
-    gone = snap(link_down_count=6, last_connection={"connected": True, "connected_at": 972.0})
-    assert PP.drop_evidence(before, PP.port_snapshot(gone, 2, [], 1023), 1003) == ("", False)
 
 
-def test_a_connect_time_that_has_not_moved_is_not_proof():
+def test_a_connect_time_that_has_not_moved_is_nothing():
     # A switch clock running fast: the reading before already says 2070, after
     # the request at 2000. The same time again afterwards shows nothing new.
     con = {"last_connection": {"connected": True, "connected_at": 2070.0}}
     before = PP.port_snapshot(snap(**con), 2, [], 1990)
     assert PP.drop_evidence(before, PP.port_snapshot(snap(**con), 2, [], 2100), 2000) == ("", False)
     newer = {"last_connection": {"connected": True, "connected_at": 2071.0}}
-    assert PP.drop_evidence(before, PP.port_snapshot(snap(**newer), 2, [], 2100), 2000)[1] is True
+    assert PP.drop_evidence(before, PP.port_snapshot(snap(**newer), 2, [], 2100), 2000) \
+        == ("the link came up again around the time of the request", False)
 
 
 def test_an_answer_time_defaults_to_when_the_reads_went_out():
@@ -351,14 +363,15 @@ def test_a_time_from_before_the_request_is_not_proof():
     # Connected again at 1960, after the old reading but before the request.
     early = snap(last_connection={"connected": True, "connected_at": 1960.0})
     assert PP.drop_evidence(before, PP.port_snapshot(early, 2, aged(160), 2060), 2000) == ("", False)
-    # Within the margin after the request it is not proof (the switch's clock
-    # and the controller's figures may each be 30 s out); beyond it, it is.
+    # A connect time is never proof (0.11.1), however late; the port's uptime
+    # is, beyond the margin (figures 30 s old and a clock 30 s out).
     assert PP.PROOF_MARGIN_SECONDS == 60
     edge = snap(last_connection={"connected": True, "connected_at": 2000.0 + PP.PROOF_MARGIN_SECONDS})
     assert PP.drop_evidence(before, PP.port_snapshot(edge, 2, aged(190), 2090), 2000) \
         == ("the link came up again around the time of the request", False)
     past = snap(last_connection={"connected": True, "connected_at": 2001.0 + PP.PROOF_MARGIN_SECONDS})
-    assert PP.drop_evidence(before, PP.port_snapshot(past, 2, aged(190), 2090), 2000)[1] is True
+    assert PP.drop_evidence(before, PP.port_snapshot(past, 2, aged(190), 2090), 2000) \
+        == ("the link came up again around the time of the request", False)
     # Reads sent at 2090: an uptime must be under 90 - 60 = 30 s to have
     # provably begun more than 30 s after the request.
     assert PP.drop_evidence(before, PP.port_snapshot(snap(uptime=95, **NO_CON), 2, aged(190), 2090),
@@ -369,18 +382,19 @@ def test_a_time_from_before_the_request_is_not_proof():
         == ("the port's link started again after the request", True)
 
 
-def test_a_reconnected_client_shows_the_drop_and_a_reading_from_before_shows_nothing():
+def test_a_reconnected_client_is_may_have_and_a_reading_from_before_shows_nothing():
     cl = list(clients().values())
     before = PP.port_snapshot(switch_row(), 2, cl, 1990)
     later = copy.deepcopy(clients())
     later[HUB_MAC]["uptime"] = 20                       # started again, after the request
     later[CAM_MAC]["uptime"] = 400000 + 100             # kept counting
     after = PP.port_snapshot(snap(**NO_CON), 2, list(later.values()), 2090)
-    assert PP.drop_evidence(before, after, 2000) == ("the device on the port reconnected after the request", True)
-    # The same reconnect on a port whose link has been up since 1000 is the
-    # device restarting by itself, not the port losing power.
+    # 0.11.1: a device's uptime is the controller's "connected for", which
+    # starts when it notices the device again, so it is only "may have".
+    words = ("the device on the port reconnected around the time of the request", False)
+    assert PP.drop_evidence(before, after, 2000) == words
     beside = PP.port_snapshot(switch_row(), 2, list(later.values()), 2090)
-    assert PP.drop_evidence(before, beside, 2000) == ("", False)
+    assert PP.drop_evidence(before, beside, 2000) == words
     stale = PP.port_snapshot(snap(link_down_count=9), 2, cl, 1995)
     assert PP.drop_evidence(before, stale, 2000) == ("", False)
 
@@ -599,12 +613,11 @@ def test_seen_off_then_back_is_one_info_line(monkeypatch):
     poll(p, clock, 20, up=False, poe_enable=False)
     assert p.poe_checks[(SW_MAC, 2)]["maybe"] == "the port's link was down"
     assert not p.poe_checks[(SW_MAC, 2)]["dropped"]
-    # Back with a connect time the switch puts 70 s after the request.
-    poll(p, clock, 60, up=True, poe_enable=True,
-         last_connection={"connected": True, "connected_at": 2070.0})
+    # Back, with a port uptime of 10 s at reads sent 80 s after the request.
+    poll(p, clock, 60, up=True, poe_enable=True, uptime=10)
     assert lines(p.logger.info)[-1] == ("Power Cycle PoE Port: Port 2 on Server Room US-24 lost "
-                                        "power and came back (the link came up again after the "
-                                        "request).")
+                                        "power and came back (the port's link started again after "
+                                        "the request).")
     assert not p.poe_checks
 
 
@@ -618,8 +631,9 @@ def test_a_counter_alone_is_only_may_have(monkeypatch):
     assert lines(p.logger.warning)[-1] == (
         "Power Cycle PoE Port: Port 2 on Server Room US-24 may have lost power (the switch "
         "counted the link going down), but nothing the switch reports shows that it happened "
-        "after the request rather than just before it. A device that is back within about a "
-        "minute, or a minute and a half when the controller is slow to answer, reads this way. If the device is still stuck, run the action again.")
+        "after the request rather than just before it. On a switch that does not report how "
+        "long a port's link has been up, a power cycle always reads this way. If the device "
+        "is still stuck, run the action again.")
 
 
 def test_a_counter_rise_on_a_link_up_since_before_the_request_is_no_sign(monkeypatch):
@@ -672,16 +686,17 @@ def test_off_and_not_back_is_a_warning(monkeypatch):
     assert lines(p.logger.warning)[-1] == (
         "Power Cycle PoE Port: Port 2 on Server Room US-24 may have lost power (the port's "
         "link was down), but nothing the switch reports shows that it happened after the "
-        "request rather than just before it. A device that is back within about a minute, "
-        "or a minute and a half when the controller is slow to answer, reads this way. The port had not come back by the last check. If the device "
+        "request rather than just before it. On a switch that does not report how long a "
+        "port's link has been up, a power cycle always reads this way. The port had not come "
+        "back by the last check. If the device "
         "is still stuck, run the action again.")
 
 
 def test_proved_off_and_not_back_is_a_warning(monkeypatch):
     p, session, clock, made = setup(monkeypatch)
     act(p)
-    # The link came up after the request (connect time 2070) without its power.
-    poll(p, clock, 90, poe_enable=False, last_connection={"connected": True, "connected_at": 2070.0})
+    # The link came up after the request (port uptime 10 s at 2090) without its power.
+    poll(p, clock, 90, poe_enable=False, uptime=10)
     for _ in range(4):
         poll(p, clock, 60)
     assert lines(p.logger.warning)[-1] == ("Power Cycle PoE Port: Port 2 on Server Room US-24 lost "
@@ -1595,7 +1610,7 @@ def test_a_link_back_70_s_after_the_request_is_proof(polled, age):
     assert _self_dropped({"uptime": uptime, **NO_CON}, polled=polled) == \
         ("the port's link started again after the request", True)
     con = {"last_connection": {"connected": True, "connected_at": 2070.0}}
-    assert _self_dropped(con, polled=polled) == ("the link came up again after the request", True)
+    assert _self_dropped(con, polled=polled) == ("the switch counted the link going down", False)
 
 
 def test_a_connect_time_in_milliseconds_is_read_as_seconds():
@@ -1610,11 +1625,8 @@ def test_a_connect_time_in_milliseconds_is_read_as_seconds():
                               2, [], T - 10)
     assert before["connected_at"] == T - 900
     assert PP.drop_evidence(before, PP.port_snapshot(snap(**ms), 2, [], T + 90), T) == \
-        ("the link came up again after the request", True)
-    # Up since before the request, sent in milliseconds: nothing. Read as
-    # seconds it would be centuries after the request, and proof.
-    early = {"link_down_count": 3,
-             "last_connection": {"connected": True, "connected_at": int((T - 40) * 1000)}}
+        ("the link came up again around the time of the request", False)
+    early = {"last_connection": {"connected": True, "connected_at": int((T - 40) * 1000)}}
     assert PP.drop_evidence(before, PP.port_snapshot(snap(**early), 2, [], T + 90), T) == ("", False)
 
 
@@ -1857,10 +1869,7 @@ def test_a_quick_return_on_a_port_with_no_counter_is_may_have(back_after, read_d
     words, sure = _no_counter({"uptime": 1}, back_after, answer_delay, read_delay)
     assert (words, sure) == ("the port's link started again around the time of the request", False)
     words, sure = _no_counter({"connected_at": 1}, back_after, answer_delay, read_delay)
-    if back_after > PP.PROOF_MARGIN_SECONDS:
-        assert (words, sure) == ("the link came up again after the request", True)
-    else:
-        assert (words, sure) == ("the link came up again around the time of the request", False)
+    assert (words, sure) == ("the link came up again around the time of the request", False)
 
 
 def test_a_device_back_in_the_margin_reads_may_have_not_no_sign(monkeypatch):
@@ -1996,3 +2005,60 @@ def test_the_margin_band_needs_the_link_up():
     before = PP.port_snapshot(snap(up=False, uptime=490, **NO_LDC, **NO_CON), 2, [], 990)
     left = snap(up=False, uptime=20, **NO_LDC, last_connection={"connected": False, "connected_at": 1010.0})
     assert PP.drop_evidence(before, PP.port_snapshot(left, 2, [], 1080), 1000) == ("", False)
+
+
+# ── 0.11.1: the live run of 08-12-2026 ──────────────────────────────────────
+# tests/fixtures/poe_cycle_us8_60w_2026-12-08.json says where each figure came
+# from. 0.11.0 read this real cycle as sure on a connect time that was the
+# controller noticing the camera again, about 100 s after its link came back.
+
+def live_run():
+    import json
+    with open(os.path.join(HERE, "fixtures", "poe_cycle_us8_60w_2026-12-08.json"), encoding="utf-8") as f:
+        return json.load(f)
+
+
+def test_the_live_cycle_reads_may_have_on_its_counter():
+    run = live_run()
+    before = PP.port_snapshot(run["before"], run["port_idx"], [], run["sent_at"] - 5)
+    after = PP.port_snapshot(run["after"], run["port_idx"], [], run["poll_started"], run["poll_answered"])
+    assert after["port_uptime"] is None                  # the US-8-60W gives no port uptime
+    assert after["connected_at"] - run["ping"]["answering_from"] > 60   # noticed late
+    assert PP.drop_evidence(before, after, run["sent_at"]) == ("the switch counted the link going down", False)
+
+
+def test_a_late_connect_time_after_a_drop_by_itself_is_not_proof():
+    # The danger the live run showed: a camera that rebooted by itself 10 s
+    # before the request and relinked 20 s after it, noticed by the controller
+    # about 100 s later, has a connect time more than 60 s after the request.
+    run = live_run()
+    sent = run["sent_at"]
+    after_row = copy.deepcopy(run["before"])
+    after_row["port_table"][0]["last_connection"].update(connected_at=sent + 120, last_seen=sent + 120)
+    before = PP.port_snapshot(run["before"], 7, [], sent - 5)
+    after = PP.port_snapshot(after_row, 7, [], sent + 135, sent + 141)
+    assert PP.drop_evidence(before, after, sent) == ("the link came up again around the time of the request", False)
+
+
+def test_the_live_cycle_closes_with_may_have_through_the_plugin(monkeypatch):
+    run = live_run()
+    mac = run["before"]["mac"]
+    p, session, clock, made = setup(monkeypatch, poll_started=run["sent_at"] - 40.0,
+                                    poll_epoch=run["sent_at"] - 35.0)
+    cache = p.controllers[CTRL_ID]
+    cache["devices_by_mac"] = {mac: copy.deepcopy(run["before"])}
+    cache["clients_by_mac"] = {}
+    clock[0] = float(run["sent_at"])
+    act(p, device_mac=mac, port_idx="7")
+    assert (mac, 7) in p.poe_checks
+    # Every poll after the request reads what was read afterwards.
+    for started in range(run["sent_at"] + 20, run["sent_at"] + 380, 60):
+        clock[0] = float(started + 6)
+        cache.update(poll_ok=True, poll_started=float(started), poll_epoch=float(started + 6),
+                     devices_by_mac={mac: copy.deepcopy(run["after"])})
+        p._check_poe_cycles()
+    assert not p.poe_checks
+    assert not any("lost power and came back" in x for x in lines(p.logger.info))
+    assert lines(p.logger.warning)[-1].startswith(
+        "Power Cycle PoE Port: Port 7 on Garage Switch may have lost power (the switch counted "
+        "the link going down)")

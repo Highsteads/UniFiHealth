@@ -20,7 +20,7 @@ Add these to an action group, a schedule or a trigger. They are under **Device A
 
 The four access point actions and **Power Cycle PoE Port** change something on the controller, so the account the plugin signs in with must be allowed to manage devices. The Event Log says whether each one was sent, and gives the controller's reply in plain words if it was turned away. None of them is sent while the controller is refusing sign-ins, and **Restart Access Point**, the two locate actions and **Power Cycle PoE Port** also wait while the controller is not answering.
 
-**Power Cycle PoE Port** has been tested against answers recorded from a real UniFi switch. The request it sends is the one my own house script has used on a UniFi US-24 switch since August 2026, but the action itself has not yet been run on a live port.
+**Power Cycle PoE Port** is **Proven here** on a UniFi US-8-60W: on 8 December 2026 the switch accepted the request and the port really did cycle, restarting the camera on it. The request is the one my own house script has used on a UniFi US-24 switch since August 2026. Other UniFi switches and gateways with PoE ports are **built from the documents, not yet proven**. If you use it on one, a line in the forum saying how it went would be welcome.
 
 **Send Status Request** on an access point or a UniFi WiFi Client also checks the controller straight away.
 

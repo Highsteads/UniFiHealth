@@ -4,9 +4,27 @@
 # Description: UniFi Health — WiFi health, client/presence and a config audit
 #              for UniFi controllers (UDM/UDR + legacy). Read-mostly; cmd/devmgr
 #              actions for AP restart / locate and a PoE port power cycle.
-# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (0.7.3-0.9.3, 0.11.0); Claude Fable 5.2 (0.10.0-0.10.1)
-# Date:        07-12-2026 23:40
-# Version:     0.11.0
+# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (0.7.3-0.9.3, 0.11.0-0.11.1); Claude Fable 5.2 (0.10.0-0.10.1)
+# Date:        08-12-2026
+# Version:     0.11.1
+#
+# v0.11.1 (08-12-2026): A CONNECT TIME IS NOT PROOF OF A POWER CYCLE. The
+#   first live run (00:16:21 on 08-12, a US-8-60W, port 7, feeding a Dahua
+#   camera) really cycled the port: the camera stopped answering pings from
+#   00:16:27 to about 00:16:51. But the port's last_connection.connected_at
+#   read 00:18:30, equal to last_seen: it records when the controller noticed
+#   the camera again, about 100 s after its link came back, and 0.11.0 took
+#   it as proof ("sure"). A camera that rebooted by itself just before a
+#   request could do the same. Now a connect time, and a device's uptime from
+#   stat/sta (the controller's 'connected for', taken to work the same way),
+#   is only 'may have', and an old connect time no longer rules out a change
+#   (it stayed months old across the cycle until the controller noticed).
+#   Only the port's own uptime from port_table can prove a cycle, on models
+#   that report one, and that is not yet seen live on a cycle. The US-8-60W
+#   reports none, so a cycle there always reads 'may have lost power' (here
+#   on its link-down counter, 0 to 3): that is the honest answer, not a
+#   fault. poe_ports 1.2. The US-8-60W port path is proven here: the request
+#   is accepted and the port really cycles.
 #
 # v0.11.0 (07-12-2026): POWER CYCLE PoE PORT. A new action asks a switch or
 #   gateway to cut and restore PoE on one port (cmd/devmgr power-cycle with
@@ -273,7 +291,7 @@ POE_NO_PORT            = "noPoePort"     # "" value, and the checks refuse these
 POE_FRESH_READ_SECONDS = 5      # the one read of the device just before a request
 POE_FIRST_LOOK_SECONDS = 20    # the first check after a request comes this soon
 
-PLUGIN_VERSION = "0.11.0"
+PLUGIN_VERSION = "0.11.1"
 FOLDER_NAME = "UniFi Health"
 
 
@@ -2219,10 +2237,9 @@ class Plugin(indigo.PluginBase):
                     self.logger.warning(f"Power Cycle PoE Port: {port_words} may have lost "
                                         f"power ({rec['maybe']}), but nothing the switch "
                                         f"reports shows that it happened after the request "
-                                        f"rather than just before it. A device that is back "
-                                        f"within about a minute, or a minute and a half when "
-                                        f"the controller is slow to answer, reads this "
-                                        f"way.{still} "
+                                        f"rather than just before it. On a switch that does "
+                                        f"not report how long a port's link has been up, a "
+                                        f"power cycle always reads this way.{still} "
                                         f"If the device is still stuck, run the action again.")
                 elif not rec["seen_poll"]:
                     self.logger.warning(f"Power Cycle PoE Port: the plugin could not check "

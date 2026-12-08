@@ -2,7 +2,7 @@
 
 **See how well your UniFi Wi-Fi is working from Indigo, and which settings are holding it back.**
 
-**Version:** 0.11.0 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later and a UniFi controller
+**Version:** 0.11.1 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later and a UniFi controller
 
 **[Read the full guide](https://highsteads.github.io/UniFiHealth/)** — setting up, what everything means, and what to do when something goes wrong.
 
@@ -27,6 +27,8 @@ This plugin lets [Indigo](https://www.indigodomo.com) keep an eye on a UniFi Wi-
 
 The UniFi Network controller, on a UniFi console such as a Dream Machine or Dream Router, on a Cloud Key, or running on a computer. A console with its own Wi-Fi, such as the Dream Router, counts as an access point and gets a device of its own. I run it against a Dream Router.
 
+Power Cycle PoE Port is **Proven here** on a UniFi US-8-60W switch: the switch accepts the request and the port really does lose power. Other UniFi switches, and gateways with PoE ports, are **built from the documents, not yet proven**, and a report of how it went on one would be welcome.
+
 ## Installing
 
 1. Go to the [Releases page](https://github.com/Highsteads/UniFiHealth/releases/latest) and download `UniFiHealth.indigoPlugin.zip`
@@ -43,6 +45,8 @@ The UniFi Network controller, on a UniFi console such as a Dream Machine or Drea
 The [full guide](https://highsteads.github.io/UniFiHealth/) goes through each step, explains every setting, and covers what to do if something does not work.
 
 ## What's new
+
+**v0.11.1** — The first live power cycle, on a US-8-60W feeding a camera, worked: the port really did lose power and the camera restarted. But the plugin said it was sure on the strength of the switch's connect time, and that time turned out to be when the controller noticed the camera again, about a minute and a half after it had really come back. A camera that restarted by itself just before the request could show the same, so a connect time no longer counts as proof. On a switch that does not report how long a port's link has been up, such as the US-8-60W, a power cycle now always reads **may have lost power**, which is the honest answer rather than a fault. The power cycle itself is proven on the US-8-60W.
 
 **v0.11.0** — A new action, **Power Cycle PoE Port**, cuts the power on one port of a UniFi switch or gateway for a few seconds, which restarts whatever is plugged in there. You pick the switch and the port from the controller's own list, which shows what is on each port and whether it is supplying power, and a port that is not supplying power is turned down before anything is sent. A UniFi switch says yes whether or not it acts, so the plugin then watches the port and says within five minutes whether it lost power and came back. Each port is asked at most once in five minutes and four times a day. While the controller is refusing sign-ins, nothing in the plugin signs in again, Test Connection and the menu items included. The action has been tested against answers recorded from a real switch, but not yet run on a live port.
 

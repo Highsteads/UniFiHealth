@@ -1,0 +1,34 @@
+{
+  "_source": [
+    "Live run of Power Cycle PoE Port 0.11.0 at 00:16:21 UK time (UTC) on 08-12-2026, on a UniFi US-8-60W, port 7, which feeds a Dahua camera.",
+    "The port really did cycle: the camera stopped answering pings from 00:16:27 to about 00:16:51 and answered again from 00:16:53; the camera's own event plugin got connection refused until about 00:17:07 while it booted.",
+    "The plugin logged at 00:18:46 'lost power and came back (the link came up again after the request)', i.e. sure, on the connect time.",
+    "Port 7 read afterwards (copied here): up true, poe_enable true, link_down_count 3 (0 before), no uptime field (this model reports no port uptime), last_connection connected_at 1796689110 (00:18:30) equal to last_seen. So connected_at is when the controller noticed the camera again, about 100 s after the link really came back, not the link-up time.",
+    "Before the cycle connected_at was months old and last_seen current. Their exact values were not recorded: before.connected_at and before.last_seen below are stand-ins of that shape.",
+    "The poll's reads-sent time was not recorded either: poll_started is a stand-in 6 s before the log line; poll_answered is the log line's time.",
+    "The MAC, the name and the IP address are made up, and poe_power is a stand-in. No client row was recorded, so clients is empty."
+  ],
+  "sent_at": 1796688981,
+  "poll_started": 1796689120,
+  "poll_answered": 1796689126,
+  "ping": {"down_from": 1796688987, "down_until_about": 1796689011, "answering_from": 1796689013},
+  "port_idx": 7,
+  "before": {
+    "_id": "garage-sw", "mac": "aa:bb:cc:00:30:01", "name": "Garage Switch", "type": "usw",
+    "ip": "192.168.1.40",
+    "port_table": [
+      {"port_idx": 7, "name": "Port 7", "up": true, "port_poe": true, "poe_mode": "auto",
+       "poe_enable": true, "poe_power": "4.10", "media": "GE", "link_down_count": 0,
+       "last_connection": {"connected": true, "connected_at": 1786000000, "last_seen": 1796688961}}
+    ]
+  },
+  "after": {
+    "_id": "garage-sw", "mac": "aa:bb:cc:00:30:01", "name": "Garage Switch", "type": "usw",
+    "ip": "192.168.1.40",
+    "port_table": [
+      {"port_idx": 7, "name": "Port 7", "up": true, "port_poe": true, "poe_mode": "auto",
+       "poe_enable": true, "poe_power": "4.10", "media": "GE", "link_down_count": 3,
+       "last_connection": {"connected": true, "connected_at": 1796689110, "last_seen": 1796689110}}
+    ]
+  }
+}

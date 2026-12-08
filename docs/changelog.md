@@ -7,6 +7,16 @@ nav_order: 9
 
 The newest version is at the top.
 
+## 0.11.1 — 8 December 2026
+
+**The switch's connect time no longer counts as proof that a port lost power.**
+
+- The first live run, on a US-8-60W switch feeding a Dahua camera, worked: the port really did lose power, and the camera stopped answering for about half a minute while it restarted. Power Cycle PoE Port is now **Proven here** on the US-8-60W: the switch accepts the request and the port really does cycle.
+- But the plugin reported it as **lost power and came back**, on the strength of the switch's connect time for the port. That time turned out to be when the controller noticed the camera again, which was about a minute and a half after its link had really come back, not when the link came up. A camera that restarted by itself just before the request could show a connect time well after it, so a connect time cannot prove a cycle. The same goes for how long the controller says a device on the port has been connected.
+- Now the switch's connect time and a device's connected time read **may have** at most, as do the link-down counter, the link going down and the power going off. Only how long the port's own link has been up, on switches that report it, can prove a cycle, and that has not yet been seen on a live cycle.
+- On switches that give no port uptime, such as the US-8-60W, a power cycle always reads **may have lost power**. That is the honest answer, not a fault: nothing the switch reports can show the drop came after the request rather than just before it. The live run now reads "may have lost power (the switch counted the link going down)".
+- An old connect time no longer hides a change either. On the live run it stayed months old for a minute and a half after the port had cycled.
+
 ## 0.11.0 — 7 December 2026
 
 **Power Cycle PoE Port**, a new action.
@@ -18,7 +28,7 @@ The newest version is at the top.
 - If the connection to the controller has just been closed, a sign-in would be needed while sign-ins are on hold, or a sign-in it needed failed, the request is not sent, and the log says so plainly. It does not count toward the limits.
 - Each port is asked at most once in five minutes and four times in 24 hours, so a trigger cannot cut a port in a loop. A request the switch turned away counts toward the five minutes too.
 - Nothing is sent while the controller is refusing sign-ins or not answering, and the action uses the plugin's existing connection rather than signing in again. Nothing signs in while the plugin is waiting after a refused sign-in. Before, **Restart Access Point**, **Locate Access Point**, **Stop Locating Access Point**, **Set Access Point Transmit Power**, the minimum RSSI menu items and **Test Connection** each signed in again, which kept a locked account locked. Now each one says it is waiting and sends nothing, and a refusal any of them meets starts the wait. So does a refusal met by the plugin's own checks part-way through, and a check that was under way when an action's sign-in was refused leaves the wait alone. The three access point actions also wait while the controller is not answering.
-- Tested against answers recorded from a real UniFi switch. The request is the one my own house script has used since August 2026, but the action itself has not yet been run on a live port.
+- Tested against answers recorded from a real UniFi switch. The request is the one my own house script has used since August 2026, but the action itself has not yet been run on a live port. (It has since: see 0.11.1.)
 - The **How it works** page no longer says the plugin waits only eight seconds for an answer, or that it changes only three things on the controller.
 
 ## 0.10.2 — 30 November 2026
