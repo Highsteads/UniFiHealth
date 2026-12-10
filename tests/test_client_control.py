@@ -71,3 +71,22 @@ def test_command_words():
 def test_local_addresses_never_raises_and_never_includes_the_wildcard():
     found = CC.local_addresses("")
     assert isinstance(found, set) and "0.0.0.0" not in found
+
+
+def test_this_macs_own_mac_is_never_blocked_even_with_another_ip():
+    why = CC.block_refusal(MAC, {"ip": "192.0.2.77"}, set(), {"192.0.2.9"}, {MAC.upper()})
+    assert "Indigo" in why
+    assert CC.block_refusal(MAC, {"ip": "192.0.2.77"}, set(), {"192.0.2.9"}, {"aa:bb:cc:00:00:99"}) == ""
+
+
+def test_ifconfig_macs_are_read_and_padded_and_the_zero_one_dropped():
+    text = "en0: flags=8863\n\tether 0:1a:2B:3c:4d:5e \n\tether 00:00:00:00:00:00\n\tinet 192.0.2.9\n"
+    assert CC.parse_ifconfig_macs(text) == {"00:1a:2b:3c:4d:5e"}
+    assert CC.parse_ifconfig_macs(None) == set()
+
+
+def test_local_macs_never_raises(monkeypatch):
+    def boom(*a, **k):
+        raise OSError("no")
+    monkeypatch.setattr(CC.subprocess, "run", boom)
+    assert CC.local_macs() == set()

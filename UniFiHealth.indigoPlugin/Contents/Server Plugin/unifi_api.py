@@ -307,6 +307,10 @@ class UniFiSession:
                 raise UniFiLoginRefused(self._key_status, api_key=True)
             self._log("the API key was not accepted for these requests, so the plugin "
                       "signs in with the username and password instead")
+        elif self.api_key and not (self.username and self.password):
+            # the key was refused earlier in this session and there is nothing
+            # else to sign in with: a refusal, never a blank password sent
+            raise UniFiLoginRefused(self._key_status, api_key=True)
         # v1.6: the new session is put in place only once it is signed in, so
         # a failed sign-in never leaves an unsigned session for others to use.
         http = requests.Session()
@@ -339,8 +343,25 @@ class UniFiSession:
             raise UniFiError("the connection to the controller was closed")
         return http
 
-    def _http_after_401(self, used):
-        """A session to send again with, after `used` answered 401."""
+    def _note_key_refused(self, status):
+        """The session in use signed in with the API key and a later request was
+        refused (401 or 403): mark the key refused for the rest of this session,
+        so the next sign-in goes straight to the username and password (when
+        they are set) and never asks the controller about the key again. One
+        plain WARNING, once. Nothing is sent here."""
+        if self.auth_used != "API key":
+            return
+        self.key_ok = False
+        self._key_status = int(status)
+        self.auth_used = ""
+        self._log(f"the controller took the API key at sign-in but refused it on a later "
+                  f"request (HTTP {int(status)}), so the plugin stops using the key and signs "
+                  f"in with the username and password instead", "warning")
+
+    def _http_after_401(self, used, status=401):
+        """A session to send again with, after `used` answered 401 (or, for a
+        request made with the API key, 403)."""
+        self._note_key_refused(status)
         self.login(replacing=used)
         http = self.session
         if http is None:
@@ -357,9 +378,9 @@ class UniFiSession:
         http = self._http()
         url = self._api(path, site)
         r = http.get(url, timeout=self._read_timeouts())
-        if r.status_code == 401:
-            self._log("session expired (401) — re-login")
-            r = self._http_after_401(http).get(url, timeout=self._read_timeouts())
+        if r.status_code == 401 or (r.status_code == 403 and self.auth_used == "API key"):
+            self._log(f"session refused ({r.status_code}) — re-login")
+            r = self._http_after_401(http, r.status_code).get(url, timeout=self._read_timeouts())
         if r.status_code != 200:
             raise UniFiError(f"GET {path} -> HTTP {r.status_code}")
         return r.json().get("data", [])

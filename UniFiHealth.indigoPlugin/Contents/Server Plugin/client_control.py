@@ -24,6 +24,7 @@
 
 import re
 import socket
+import subprocess
 
 MAC_RE = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
 
@@ -68,7 +69,32 @@ def local_addresses(controller_host=""):
     return found
 
 
-def block_refusal(mac, client_row=None, unifi_macs=None, my_addresses=None):
+MAC_FIND_RE = re.compile(r"\bether\s+((?:[0-9a-fA-F]{1,2}:){5}[0-9a-fA-F]{1,2})\b")
+
+
+def parse_ifconfig_macs(text):
+    """Every 'ether' MAC in the text of ifconfig, as lower case with colons."""
+    found = set()
+    for raw in MAC_FIND_RE.findall(str(text or "")):
+        mac = valid_mac(":".join(part.zfill(2) for part in raw.split(":")))
+        if mac and mac != "00:00:00:00:00:00":
+            found.add(mac)
+    return found
+
+
+def local_macs():
+    """The MACs of this computer's own network interfaces, read from the local
+    ifconfig. Nothing goes over the network, and nothing here raises."""
+    try:
+        out = subprocess.run(["/sbin/ifconfig"], capture_output=True, timeout=5,
+                             encoding="utf-8", errors="replace",
+                             env={"PATH": "/usr/sbin:/sbin:/usr/bin:/bin"}).stdout
+    except Exception:
+        return set()
+    return parse_ifconfig_macs(out)
+
+
+def block_refusal(mac, client_row=None, unifi_macs=None, my_addresses=None, my_macs=None):
     """Why this client must not be blocked, or '' when it may be.
 
     Refused: a MAC that is not one; one of the network's own UniFi devices
@@ -81,6 +107,9 @@ def block_refusal(mac, client_row=None, unifi_macs=None, my_addresses=None):
     if clean in {str(m).lower() for m in (unifi_macs or ())}:
         return ("it is one of the network's own UniFi devices, and blocking it would "
                 "cut the network")
+    if clean in {valid_mac(m) for m in (my_macs or ()) if valid_mac(m)}:
+        return ("it is the computer running Indigo, and blocking it would cut the "
+                "plugin's own link to the controller")
     mine = {str(a) for a in (my_addresses or ()) if a}
     row = client_row or {}
     for key in ("ip", "last_ip", "fixed_ip"):

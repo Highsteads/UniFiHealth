@@ -212,6 +212,7 @@ def client(monkeypatch, row=None, known=None, **kw):
     cache["clients_by_mac"] = {PHONE: row} if row is not None else {}
     cache["known_clients"] = {PHONE: known} if known else {}
     p._my_addresses = lambda controller: {"192.0.2.9"}
+    p._my_macs = lambda: set()
     p._refused_words = lambda controller, cache: ""
     p.session.station_command.return_value = (True, "ok")
     p.session.get_known_clients.return_value = [{"mac": PHONE, "blocked": True}]
@@ -248,6 +249,7 @@ def test_a_unifi_device_is_never_blocked(monkeypatch):
     p = plugin(monkeypatch, c)
     p.client_devices = {40: CTRL}
     p._my_addresses = lambda controller: set()
+    p._my_macs = lambda: set()
     p._refused_words = lambda controller, cache: ""
     p.action_block_client(None, c)
     assert not p.session.station_command.called and any("UniFi" in e for e in errors(p))
@@ -523,3 +525,39 @@ def test_a_poll_runs_the_switch_steps(monkeypatch):
                                 or p.controllers[d.id]["session"])
     p._poll_controller(c)
     assert seen == ["create", "reap", "known"]
+
+
+def test_a_client_with_a_bad_mac_is_not_sent_anything(monkeypatch):
+    c = dev(41, "unifiClient", "not-a-mac", {"unifi_controller": str(CTRL)}, name="Bad")
+    p = plugin(monkeypatch, c)
+    p.client_devices = {41: CTRL}
+    p._my_addresses = lambda controller: set()
+    p._my_macs = lambda: set()
+    p._refused_words = lambda controller, cache: ""
+    for kind in ("block", "unblock", "reconnect"):
+        p._client_command(c, kind)
+    assert not p.session.station_command.called
+    assert len([e for e in errors(p) if "no valid MAC" in e]) == 3
+
+
+def test_a_client_with_one_of_this_macs_own_macs_is_never_blocked(monkeypatch):
+    p, c = client(monkeypatch, row={"mac": PHONE, "ip": "192.0.2.50"})
+    p._my_macs = lambda: {PHONE}
+    p.action_block_client(None, c)
+    assert not p.session.station_command.called and any("Indigo" in e for e in errors(p))
+
+
+def test_a_switch_update_error_is_a_warning_once_then_debug(monkeypatch):
+    sw = dev(50, "unifiSwitch", SW, {"unifi_controller": str(CTRL)}, name="Sw")
+    p = plugin(monkeypatch, sw)
+    p.ap_devices, p.client_devices = {}, {}
+    p._reg("switch_devices")[50] = CTRL
+    p._check_poe_cycles = lambda: None
+    def _update_switch(device):
+        raise ValueError("odd row")
+    p._update_switch = _update_switch
+    for _ in range(3):
+        p._poll_cycle()
+    said = [c.args[0] for c in p.logger.warning.call_args_list if "odd row" in c.args[0]]
+    assert len(said) == 1
+    assert sum("odd row" in c.args[0] for c in p.logger.debug.call_args_list) == 2

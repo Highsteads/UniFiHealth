@@ -840,7 +840,18 @@ class Plugin(indigo.PluginBase):
                 try:
                     update(indigo.devices[dev_id])
                 except Exception as err:
-                    self.logger.debug(f"{update.__name__}({dev_id}): {err}")
+                    # one WARNING for each kind of device and error text, then
+                    # debug, so a bad row is not logged on every poll
+                    said = self._reg("_update_error_said")
+                    key = (update.__name__, type(err).__name__)
+                    if key not in said:
+                        said[key] = True
+                        kind = "switch" if update == self._update_switch else "port"
+                        self.logger.warning(f"A {kind} device could not be updated "
+                                            f"({type(err).__name__}: {err}). This is logged "
+                                            f"once; later ones go to the debug log.")
+                    else:
+                        self.logger.debug(f"{update.__name__}({dev_id}): {err}")
         self._check_poe_cycles()
 
     def _reg(self, name):
@@ -2347,6 +2358,13 @@ class Plugin(indigo.PluginBase):
     def action_reconnect_client(self, action, device):
         self._client_command(device, "reconnect")
 
+    def _my_macs(self):
+        """This Mac's own interface MACs, read once a run from the local system."""
+        found = self._reg("_my_macs_found")
+        if "macs" not in found:
+            found["macs"] = client_control.local_macs()
+        return found["macs"]
+
     def _my_addresses(self, controller):
         """This Mac's own addresses, found once for each controller a run."""
         found = self._reg("_my_addrs")
@@ -2389,7 +2407,8 @@ class Plugin(indigo.PluginBase):
         if kind == "block":
             reason = client_control.block_refusal(mac, row or known,
                                                   set(cache.get("devices_by_mac") or {}),
-                                                  self._my_addresses(controller))
+                                                  self._my_addresses(controller),
+                                                  self._my_macs())
         elif kind == "reconnect":
             reason = client_control.reconnect_refusal(row)
         else:
