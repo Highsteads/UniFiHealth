@@ -9,7 +9,8 @@ These are under **Plugins → UniFi Health**.
 
 | Menu item | What it does |
 |---|---|
-| **Discover / Create AP Devices** | Creates a device for any access point that does not have one yet, and says in the Event Log how many it made. It works even when **Auto-create AP devices** is unticked, so you can leave that off and add new access points when you choose. |
+| **Discover / Create AP and Switch Devices** | Creates a device for any access point or switch that does not have one yet, and says in the Event Log how many it made. It works even when **Auto-create AP devices** or **Auto-create switch devices** is unticked, so you can leave those off and add new ones when you choose. |
+| **Add Port Devices for a Switch...** | New in 0.12.0. Pick a controller and a switch or gateway, then make a **UniFi Switch Port** device for every port that can supply PoE, every port with a link now, or every port. Ports that already have a device are left alone. The Event Log says how many were made. |
 | **Run WiFi Config Audit (log report)** | Writes the results of the settings check to the Event Log — one line per access point, either **OK** or the problems found, and any 2.4 GHz channel shared by more than two of your access points. [How it works](how-it-works.md) lists what it checks. It uses the results of the last check, so it takes no time. |
 | **Preview Minimum RSSI...** | Shows which devices would be cut off if you set a minimum signal level. It changes nothing. See below. |
 | **Apply Minimum RSSI...** | Asks the controller to set a minimum signal level on every access point. See below. |

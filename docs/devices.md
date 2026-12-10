@@ -5,7 +5,7 @@ nav_order: 3
 
 # Your devices
 
-The plugin has four kinds of device. It creates the controller and access point devices for you, and you add the other two for the things you want to follow. This page explains what each one shows.
+The plugin has six kinds of device. It creates the controller, access point and switch devices for you, and you add the others for the things you want to follow. This page explains what each one shows.
 
 A few words come up again and again:
 
@@ -119,6 +119,44 @@ The same states appear for 2.4 GHz, 5 GHz and 6 GHz, where the access point has 
 | **Audit Flags** | The problems it found, such as `2.4GHz width 40MHz (use 20)` or `2.4GHz ch6 shared by 3 APs`. Empty when there are none. |
 | **Connected Clients (JSON)** | The Wi-Fi devices on this access point, with their band, signal and satisfaction, as a short list of text. My Dashboards plugin shows it as a list. |
 
+## UniFi Switch
+
+New in 0.12.0. One for each UniFi switch, created by the plugin (untick **Auto-create switch devices** in the plugin's settings to stop that, or choose **Discover / Create AP and Switch Devices** to make them when you choose). Its name is **UniFi Switch** followed by the switch's name in UniFi. The device is on while the switch is connected, and goes off, showing **Offline**, once it has been away for longer than the **AP offline grace** setting. **Built from the documents, not yet proven** on this house: it follows the controller's documented fields and commands as other projects' tests record them. If you use it, a line in the forum or on GitHub saying how it went would be welcome.
+
+| Shown as | What it means |
+|---|---|
+| **Summary** | The line the device list shows: the ports with a link, the PoE power in use and any warning. |
+| **Switch State** | What the controller says the switch is doing, such as **Connected** or **Upgrading**. |
+| **Model code (raw UniFi)** | The short code UniFi uses for the model. |
+| **Uptime (s)** and **Recently Rebooted** | How long since it started, and ticked for one check after the uptime went back to the start. |
+| **Firmware Version** and **Firmware Update Available** | The firmware it runs, and whether UniFi has a newer one. |
+| **CPU %**, **Memory %** and **Load Average (1m)** | How hard it is working, where the switch reports it. |
+| **Has Temperature Sensor**, **Temperature (C)** and **Overheating** | Its temperature, for the models that have a sensor. |
+| **Number of Ports**, **Ports With a Link** and **Ports Supplying PoE** | The port counts. |
+| **PoE Power Supplied (W)**, **PoE Budget (W)** and **PoE Budget Used %** | The power it is giving out, the most it can give, and the share used. |
+| **Total Clients** | How many devices are connected through it. |
+| **Uplink Speed (Mbps)**, **Uplink Max Speed (Mbps)** and **Uplink Below Capability** | The speed of the link up to the rest of the network, the fastest it could run, and ticked when it runs slower. |
+| **Uplink Device** and **Uplink Device Port** | The device and port at the other end. |
+
+## UniFi Switch Port
+
+New in 0.12.0. One for each port you choose on a switch or gateway. Make them from **Plugins → UniFi Health → Add Port Devices for a Switch...**, which makes one for every PoE port, every port with a link now, or every port, and leaves ports that already have one. Or create a **UniFi Switch Port** device by hand and pick the switch and port from the controller's lists. The plugin never makes port devices by itself, because each adds states and you choose which ports matter. **Built from the documents, not yet proven** on this house: it follows the controller's documented fields and commands as other projects' tests record them. If you use it, a line in the forum or on GitHub saying how it went would be welcome.
+
+The device is on while the port has a link. When the switch is not connected, or the controller does not list the port, the link reads **unknown** and the device is off, and no trigger runs, because the controller's port readings for a switch that is not connected are old.
+
+| Shown as | What it means |
+|---|---|
+| **Summary** | The line the device list shows: link speed, PoE power and who is on the port. |
+| **Link State (up/down/unknown)** | What the link is doing. The two link triggers run on a change between **up** and **down**. |
+| **Port Name**, **Switch Name** | The port's name in UniFi and the switch it is on. |
+| **Link Speed (Mbps)** and **Port Maximum Speed (Mbps)** | The speed it runs at and the fastest its connector allows, where the controller says. |
+| **Running Below Port Capability** | Ticked when a gigabit port has linked at 100 Mb/s or less. A tired cable or the device at the other end is the usual cause. |
+| **Full Duplex** and **Is the Switch's Uplink** | Whether it sends and receives at once, and whether it is the switch's link to the network. |
+| **Can Supply PoE**, **PoE Mode**, **Supplying PoE Now** and **PoE Power (W)** | The port's power, where it has any. |
+| **Receive Rate (kB/s)** and **Transmit Rate (kB/s)** | Traffic now, in kilobytes a second. |
+| **Errors (receive + transmit)** and **Link Down Count** | Errors the switch counted, and how many times the link has gone down. |
+| **Clients on the Port** | The devices the controller says are on it, by name. |
+
 ## UniFi WiFi Client
 
 One for each device you choose to follow, such as a phone or a smart plug. You add these yourself — [Getting started](getting-started.md) shows how.
@@ -141,6 +179,7 @@ The device is on while the device is connected to your network. The device list 
 | **Channel** | The channel it is using. |
 | **Wired** | Ticked if it is connected by cable. |
 | **Vendor (MAC OUI)** | The maker, as worked out from its hardware address. |
+| **Blocked on the Controller** | New in 0.12.0. Ticked when the controller's records say the device is blocked from the network. It is read every five minutes and straight after a **Block Client** or **Unblock Client** action, only while a WiFi Client device exists, and stays empty when the controller says nothing about the device. |
 
 While the device is away, the signal, satisfaction and access point states keep the values they had when it was last seen.
 

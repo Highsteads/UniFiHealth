@@ -21,6 +21,9 @@ It talks straight to your UniFi **controller**, the UniFi Network application th
 - **Sends one Pushover message with the cause** — an access point restarted, or the controller stopped answering — if you use the Pushover plugin.
 - **Restarts an access point, or flashes its light** so you can find it, from an Indigo action.
 - **Power-cycles a PoE port** on a UniFi switch, to restart a stuck camera or hub without a ladder, then checks what the switch reports afterwards, and says plainly when that cannot prove the port lost power.
+- **Shows each switch and the ports you choose** (0.12.0): link, speed, PoE power, traffic and errors, with triggers when a port loses its link or gets it back. Built from the documents, not yet proven on this house.
+- **Blocks, unblocks or reconnects a Wi-Fi device** from an Indigo action (0.12.0), and shows which devices the controller has blocked. Built from the documents, not yet proven.
+- **Signs in with an API key** if you have one (0.12.0), falling back to the username and password when the controller will not take it for these requests. Built from the documents, not yet proven.
 
 ## Where to go next
 

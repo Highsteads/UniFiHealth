@@ -78,7 +78,7 @@ def plugin():
     p = MOD.Plugin.__new__(MOD.Plugin)
     p.logger = MagicMock()
     p.indigo_log_handler = MagicMock()
-    p.pluginPrefs = {"autoCreateAPs": False}
+    p.pluginPrefs = {"autoCreateAPs": False, "autoCreateSwitches": False}
     p.controllers = {}
     p.ap_devices = {}
     p.client_devices = {}

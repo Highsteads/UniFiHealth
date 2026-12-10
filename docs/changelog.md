@@ -7,6 +7,20 @@ nav_order: 9
 
 The newest version is at the top.
 
+## 0.12.0 — 10 December 2026
+
+**Switches and their ports, client block and reconnect, and signing in with an API key.** All of it is **built from the documents, not yet proven**: it follows the controller's documented fields and commands as other projects' tests record them, and none of it has been seen on this house's controller or switches yet. The Event Log says so once, the first time each part is used, and asks for a report.
+
+- **A UniFi Switch device** for each switch, made automatically like the access points (a new **Auto-create switch devices** setting, ticked to start with, and **Discover / Create AP and Switch Devices** makes them whenever you ask). It shows the link, the ports with a link, PoE power against the switch's budget, CPU, memory, temperature where there is a sensor, firmware, clients and the uplink with a flag when it runs slower than it could. It goes off only after the **AP offline grace** time, and is removed when UniFi forgets the switch, by the same rules and the same setting as an access point.
+- **A UniFi Switch Port device** for each port you choose, with **Add Port Devices for a Switch...** in the plugin menu making them for the PoE ports, the ports with a link, or all of them. It shows the link, its speed, a flag when a gigabit port has linked at 100 or less, PoE mode and watts, traffic in kilobytes a second, errors, the link-down count and the clients on the port. Its on and off state is the link. The plugin never makes port devices by itself.
+- **Two new triggers**, **A Switch Port Lost Its Link** and **A Switch Port Link Came Back**, for any port or one chosen port. They run only on a change between up and down. A first reading, a restart, or a whole switch dropping off the controller runs nothing, because the ports of a switch that is not connected are old readings.
+- **A new action, Power Cycle This Port (PoE)**, on a port device. It is the existing **Power Cycle PoE Port** for that port, with the same refusals, limits and follow-up.
+- **Block Client, Unblock Client and Reconnect Client** on a UniFi WiFi Client device. The controller says yes whether or not it acts, so after a block or unblock the plugin reads its records back and says whether they show the change. A UniFi device on your network and the computer running Indigo are never blocked. Each command is sent at most once a minute for a device, and none is sent while the controller is refusing sign-ins or not answering.
+- **A Blocked on the Controller state** on the WiFi Client device, read from the controller's records every five minutes (only while such a device exists) and straight after a block or unblock. The device list in the dialog also shows a blocked device that is not connected, marked **(blocked)**, so you can pick it to unblock it.
+- **An optional API key**, `UNIFI_API_KEY` in the settings file or the controller device's new **API key** box. It is tried first. If the controller refuses it for the plugin's requests, the username and password are used when they are set, and the Event Log says which was used. A refusal on a key with no password is shown as **Sign-in refused** with words that name the key. A 429 is never answered with a password. The dialog accepts a key in place of a username and password.
+- SQL Logger is told to skip the two summary texts on the new devices, as it is for the other types.
+- Thanks to the [aiounifi](https://github.com/Kane610/aiounifi) and Durosity projects (both MIT licence), whose recorded switch row and client commands the new tests and code are checked against.
+
 ## 0.11.1 — 8 December 2026
 
 **The switch's connect time no longer counts as proof that a port lost power.**

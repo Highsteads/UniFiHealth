@@ -5,10 +5,22 @@
 #              UniFiHealth plugin. Handles UniFi OS (UDM/UDR) and legacy
 #              controllers. Read endpoints for health/diagnostics; cmd/devmgr
 #              for AP restart / PoE power-cycle / locate.
-# Author:      CliveS & Claude Opus 4.8; Claude Opus 5.5 (1.2-1.4, 1.6); Claude Fable 5.2 (1.5)
-# Date:        07-12-2026
-# Version:     1.6
+# Author:      CliveS & Claude Opus 4.8; Claude Opus 5.5 (1.2-1.4, 1.6); Claude Fable 5.2 (1.5); Claude Sonnet 5.5 (1.7)
+# Date:        10-12-2026
+# Version:     1.7
 #
+# v1.7 (10-12-2026): api_key -- an optional UniFi OS API key (the X-API-KEY
+#   header). A session with a key first asks the controller's own site list with
+#   it; if that answers 200 the key is the sign-in and no password is sent. A
+#   401 or 403 there means the controller does not take the key for these paths
+#   (the key is wrong, or UniFi keeps API keys to its documented Integration API,
+#   which has no channel busyness, client block or speed test): with a username
+#   and password the session signs in with those instead, and without them it
+#   raises UniFiLoginRefused(api_key=True). A 429 is always a refusal. Not yet
+#   seen on a controller: no key has been made on the house's. station_command
+#   (cmd/stamgr: block-sta, unblock-sta, kick-sta) and get_known_clients
+#   (rest/user: every client the controller has seen, with its blocked flag).
+#   _post_command takes the command endpoint.
 # v1.6 (08-12-2026, re-review): a sign-in that fails without a refusal is
 #   noted, and a thread that was waiting for it gets the same failure instead
 #   of trying again at once; close() marks the session closed, so a sign-in
@@ -90,13 +102,18 @@ class UniFiLoginRefused(UniFiError):
     way, asking again a minute later cannot help and keeps the lockout alive.
     """
 
-    def __init__(self, status):
+    def __init__(self, status, api_key=False):
         self.status = int(status)
-        super().__init__(describe_login_refusal(self.status))
+        self.api_key = bool(api_key)
+        super().__init__(describe_login_refusal(self.status, self.api_key))
 
 
-def describe_login_refusal(status):
+def describe_login_refusal(status, api_key=False):
     """Plain words for a refused sign-in, without a full stop."""
+    if api_key and int(status) in (401, 403):
+        return (f"the controller did not accept the API key (it answered {int(status)}), "
+                f"so the key is wrong or has been deleted, or the controller does not "
+                f"take API keys for these requests")
     if int(status) == 429:
         return ("the controller is refusing sign-ins for now, because of too many "
                 "wrong ones (it answered 429)")
@@ -123,7 +140,7 @@ class UniFiSession:
     plus cmd/devmgr commands (restart / power-cycle / locate)."""
 
     def __init__(self, host, username, password, port=443, verify=False,
-                 timeout=8.0, logger=None, read_timeout=None):
+                 timeout=8.0, logger=None, read_timeout=None, api_key=""):
         self.host     = host
         self.username = username
         self.password = password
@@ -134,6 +151,15 @@ class UniFiSession:
         # Connecting, signing in and every write still use timeout.
         self.read_timeout = float(read_timeout) if read_timeout else self.timeout
         self.logger   = logger
+        # v1.7: an optional UniFi OS API key. key_ok is None until the
+        # controller has been asked, True when it took the key, False when it
+        # refused it for these paths (the session then signs in with the
+        # username and password if it has them). auth_used says which one is in
+        # use, for the log. _key_status is the refusal that said no.
+        self.api_key  = str(api_key or "").strip()
+        self.key_ok   = None
+        self.auth_used = ""
+        self._key_status = 0
         self.unifi_os = None          # True (UDM/UDR) / False (legacy), set by detect()
         self.session  = None
         self.base     = None
@@ -218,11 +244,69 @@ class UniFiSession:
                 self._failed_why = str(err)
                 raise
 
+    def _install_session(self, http):
+        """Put a signed-in HTTP session in place, unless close() has been
+        called meanwhile (then it is closed and UniFiNotSent raised)."""
+        with self._state_lock:
+            if not self._closed:
+                self.session = http
+        if self.session is not http:
+            try:
+                http.close()
+            except Exception:
+                pass
+            raise UniFiNotSent("the connection to the controller was closed during the sign-in")
+
+    def _sign_in_with_key(self):
+        """Try the API key on the controller's own site list. True when the
+        controller takes it. False when it answers 401 or 403 (the key cannot
+        be used for these paths: self._key_status says which). A 429 raises
+        UniFiLoginRefused, and any other answer UniFiError."""
+        if not self.unifi_os:
+            self.key_ok = False
+            self._key_status = 0
+            return False
+        http = requests.Session()
+        http.verify = self.verify
+        http.headers.update({"Accept": "application/json", "X-API-KEY": self.api_key})
+        try:
+            r = http.get(f"{self.base}{self._prefix}/self/sites", timeout=self._read_timeouts())
+        except Exception as err:
+            http.close()
+            raise UniFiError(f"API key check connection error: {err}")
+        if r.status_code == 200:
+            self._install_session(http)
+            self.key_ok = True
+            self.auth_used = "API key"
+            self._log("API key accepted")
+            return True
+        http.close()
+        if r.status_code == 429:
+            raise UniFiLoginRefused(429, api_key=True)
+        if r.status_code in (401, 403):
+            self.key_ok = False
+            self._key_status = r.status_code
+            return False
+        raise UniFiError(f"API key check failed: HTTP {r.status_code}")
+
     def _sign_in(self):
         if self.unifi_os is None:
             self.detect()
         # UniFi OS always serves on 443 via its proxy; legacy uses the given port.
         self.base = f"https://{self.host}" if self.unifi_os else f"https://{self.host}:{self.port}"
+        # v1.7: an API key goes first. When the controller will not take it for
+        # these paths the username and password are used, if there are any.
+        if self.api_key and self.key_ok is not False:
+            if self._sign_in_with_key():
+                return True
+            if not (self.username and self.password):
+                if not self.unifi_os:
+                    raise UniFiError("an API key needs a UniFi OS console (UDM, UDR or "
+                                     "Cloud Gateway); this controller is the older software "
+                                     "kind, which signs in with a username and password")
+                raise UniFiLoginRefused(self._key_status, api_key=True)
+            self._log("the API key was not accepted for these requests, so the plugin "
+                      "signs in with the username and password instead")
         # v1.6: the new session is put in place only once it is signed in, so
         # a failed sign-in never leaves an unsigned session for others to use.
         http = requests.Session()
@@ -240,15 +324,8 @@ class UniFiSession:
         csrf = r.headers.get("x-csrf-token") or r.headers.get("X-CSRF-Token")
         if csrf:
             http.headers["X-CSRF-Token"] = csrf
-        with self._state_lock:
-            if not self._closed:
-                self.session = http
-        if self.session is not http:
-            try:
-                http.close()
-            except Exception:
-                pass
-            raise UniFiNotSent("the connection to the controller was closed during the sign-in")
+        self._install_session(http)
+        self.auth_used = "username and password"
         self._log("login OK")
         return True
 
@@ -374,17 +451,19 @@ class UniFiSession:
         return rows[0] if rows else {}
 
     # ── commands (cmd/devmgr) — restart / power-cycle / locate ─────────────
-    def _post_command(self, body, site="default", sign_in=True):
+    def _post_command(self, body, site="default", sign_in=True, endpoint="devmgr"):
         """POST one cmd/devmgr body. Returns the response; signs in again once
         on a 401 (a 401 means the command was not acted on, so it is safe to
         send again). Connection errors are left to the caller.
 
         sign_in=False: a session someone else has closed is not signed in
-        again; UniFiNotSent is raised instead and nothing is sent."""
+        again; UniFiNotSent is raised instead and nothing is sent.
+
+        endpoint: the cmd/ endpoint, devmgr (devices) or stamgr (clients)."""
         http = self.session             # read once: another thread may close it
         if http is None and not sign_in:
             raise UniFiNotSent("the connection to the controller had been closed")
-        url = f"{self.base}{self._prefix}/s/{site}/cmd/devmgr"
+        url = f"{self.base}{self._prefix}/s/{site}/cmd/{endpoint}"
         try:
             if http is None:
                 http = self._http()
@@ -437,6 +516,36 @@ class UniFiSession:
             return False, (f"command '{cmd}' -> HTTP {r.status_code}"
                            + (f" {code}" if code else ""))
         return True, "ok"
+
+    STATION_COMMANDS = ("block-sta", "unblock-sta", "kick-sta")
+
+    def station_command(self, mac, cmd, site="default"):
+        """Block, unblock or reconnect one client: POST cmd/stamgr (v1.7).
+        Returns (ok, message), like command(). `cmd` is one of
+        STATION_COMMANDS and `mac` is lower-cased. A refusal keeps the
+        controller's own code. kick-sta is answered ok whether or not the
+        client was on Wi-Fi, so the caller decides what ok proves."""
+        if cmd not in self.STATION_COMMANDS:
+            return False, f"'{cmd}' is not a client command"
+        body = {"cmd": cmd, "mac": str(mac or "").strip().lower()}
+        try:
+            r = self._post_command(body, site, endpoint="stamgr")
+        except UniFiLoginRefused:
+            raise
+        except Exception as err:
+            return False, f"command connection error: {err}"
+        meta = self._meta(r)
+        if r.status_code != 200 or meta.get("rc", "ok") != "ok":
+            code = str(meta.get("msg") or "").strip()
+            return False, (f"command '{cmd}' -> HTTP {r.status_code}"
+                           + (f" {code}" if code else ""))
+        return True, "ok"
+
+    def get_known_clients(self, site="default"):
+        """rest/user: a record for every client the controller has seen, with
+        its blocked flag (v1.7). A blocked client is not connected, so it is
+        in no stat/sta answer. Can be long on a busy network."""
+        return self._get("rest/user", site)
 
     def power_cycle_port(self, mac, port_idx, site="default"):
         """Ask a switch (or gateway) to cut and restore PoE on one port.

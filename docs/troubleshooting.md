@@ -33,6 +33,7 @@ If you have just changed `IndigoSecrets.py`, choose **Plugins → UniFi Health �
 The controller answered and turned the sign-in away. The Event Log says which of two things happened.
 
 - **"the username or password is wrong"** — check both, on the controller device or in `IndigoSecrets.py`. Check the account is a local account on the controller, not a Ubiquiti cloud account, and does not use two-step verification. A replaced or reset console has a new password.
+- **"the controller did not accept the API key"** (0.12.0) — the key is wrong or deleted, or the controller does not take API keys for the plugin's requests, which has not been proven. Add `UNIFI_USERNAME` and `UNIFI_PASSWORD` as well and the plugin signs in with those instead.
 - **"refusing sign-ins for now, because of too many wrong ones"** — the console has locked the account for a while. Correct the password if it was wrong, then wait a few minutes.
 
 The plugin waits before each new try: 5 minutes, then 10, 20, 40, and at most 60. While it waits, the actions, the minimum RSSI menu items and **Test Connection** send nothing and say so in the Event Log. Once the username and password are right, choose **Plugins → UniFi Health → Reload** and it tries at once.
@@ -44,7 +45,7 @@ Two checks in a row got no answer within 45 seconds: the controller was slow or 
 ## No access point devices appear
 
 - Check the controller device shows **Connected** first.
-- Check **Auto-create AP devices** is ticked in **Plugins → UniFi Health → Configure**, or choose **Plugins → UniFi Health → Discover / Create AP Devices**.
+- Check **Auto-create AP devices** is ticked in **Plugins → UniFi Health → Configure**, or choose **Plugins → UniFi Health → Discover / Create AP and Switch Devices**.
 - Only access points are made into devices. Switches and a gateway without Wi-Fi are left out on purpose.
 
 ## An access point shows "Upgrading…" or another word with dots after it

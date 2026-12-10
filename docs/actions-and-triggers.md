@@ -16,11 +16,16 @@ Add these to an action group, a schedule or a trigger. They are under **Device A
 | **Stop Locating Access Point** | Stops the flashing. |
 | **Set Access Point Transmit Power** | Sets one band (2.4, 5 or 6 GHz) on the access point you choose to Auto, Low, Medium, High, or Custom with a figure in dBm. The access point restarts that radio, so its devices reconnect within a minute or two. The plugin reads the setting back and says in the Event Log whether the controller kept it. A band you have switched off is left off. |
 | **Power Cycle PoE Port** | Asks a UniFi switch, or a gateway with PoE ports, to cut the power on one port for a few seconds, which restarts whatever is plugged in there. Pick the switch or gateway, then the port: the list shows each port with what the controller says is on it and whether it is supplying power. A port that is not supplying power is turned down. The Event Log says the port was asked, then within five minutes whether it was seen to lose power and come back. [How it works](how-it-works.md#power-cycling-a-poe-port) has the detail. |
+| **Power Cycle This Port (PoE)** | New in 0.12.0, on a **UniFi Switch Port** device. The same as **Power Cycle PoE Port** for that device's own switch and port, with the same checks, limits and follow-up. |
+| **Block Client** and **Unblock Client** | New in 0.12.0, on a **UniFi WiFi Client** device. Blocks the device from the whole network, or lets it back on. A UniFi device on your network, and the computer running Indigo, are never blocked, because that would cut the network or the plugin's own link. After the controller says yes, the plugin reads its records back and says whether they now show the change. Each is sent at most once a minute for a device. |
+| **Reconnect Client (drop and rejoin Wi-Fi)** | New in 0.12.0, on a **UniFi WiFi Client** device. Makes a Wi-Fi device drop off and rejoin, which can clear a stuck connection. It is refused for a device on a cable or not connected. The controller says yes whether or not the device was on Wi-Fi, so watch the device's status to see it happen. Sent at most once a minute for a device. |
 | **Refresh UniFi Data Now** | Checks the controller straight away rather than waiting for the next check. |
 
 The four access point actions and **Power Cycle PoE Port** change something on the controller, so the account the plugin signs in with must be allowed to manage devices. The Event Log says whether each one was sent, and gives the controller's reply in plain words if it was turned away. None of them is sent while the controller is refusing sign-ins, and **Restart Access Point**, the two locate actions and **Power Cycle PoE Port** also wait while the controller is not answering.
 
 **Power Cycle PoE Port** is **Proven here** on a UniFi US-8-60W: on 8 December 2026 the switch accepted the request and the port really did cycle, restarting the camera on it. The request is the one my own house script has used on a UniFi US-24 switch since August 2026. Other UniFi switches and gateways with PoE ports are **built from the documents, not yet proven**. If you use it on one, a line in the forum saying how it went would be welcome.
+
+The three client actions and **Power Cycle This Port (PoE)** are **built from the documents, not yet proven**: they follow the controller's documented fields and commands as other projects' tests record them. If you use one, a line in the forum or on GitHub saying how it went would be welcome.
 
 **Send Status Request** on an access point or a UniFi WiFi Client also checks the controller straight away.
 
@@ -39,9 +44,11 @@ To use one, create a new trigger, set its type to **UniFi Health**, and choose t
 | **WLAN Subsystem Health Not OK** | At each check while UniFi's own verdict on your Wi-Fi is anything other than **ok**. |
 | **A Tracked Client Arrived (presence became home)** | When a UniFi WiFi Client device changes from away to home. |
 | **A Tracked Client Left (presence became away)** | When a UniFi WiFi Client device changes from home to away. |
+| **A Switch Port Lost Its Link** | New in 0.12.0. When a **UniFi Switch Port** device's link goes from up to down. You can choose one port or any port. It does not run for a first reading, or when the switch drops off the controller and its ports become unknown. |
+| **A Switch Port Link Came Back** | New in 0.12.0. When a port's link goes from down to up. The same choices. |
 | **A Client Dropped Below the Satisfaction Threshold** | At each check while a UniFi WiFi Client device is connected with a satisfaction score below the **Satisfaction warning threshold** setting. |
 
-These triggers do not say which device caused them. Where that matters, use one of Indigo's own device state triggers instead, which you can point at a single device — for example a trigger on an access point's **Device State**, or on a client's **Presence (home/away)** becoming **away**. The Event Log names the access point and the problem each time one of the two settings check triggers runs.
+The two port triggers can be set to one port. The others do not say which device caused them. Where that matters, use one of Indigo's own device state triggers instead, which you can point at a single device — for example a trigger on an access point's **Device State**, or on a client's **Presence (home/away)** becoming **away**. The Event Log names the access point and the problem each time one of the two settings check triggers runs.
 
 ## Other useful device state triggers
 

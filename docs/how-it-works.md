@@ -27,6 +27,14 @@ If a trigger, schedule, action group or control page still uses the device, the 
 
 You can turn both of these off in the plugin's settings.
 
+## Switches, ports and client control
+
+From 0.12.0 the plugin makes a **UniFi Switch** device for each switch, the same way as for access points, and keeps it with the same grace time before it reads off. A **UniFi Switch Port** device reads one port from the switch's own record each check. Its link is **up**, **down** or **unknown**. A port trigger runs only on a change between **up** and **down**: the first reading, a plugin restart, and the switch itself dropping off the controller (when every port would otherwise seem to fall) run nothing.
+
+**Block Client**, **Unblock Client** and **Reconnect Client** send the controller's own client commands. The controller says yes whether or not it acts, so after a block or unblock the plugin reads the controller's records of every client it has seen (the only place a blocked device shows, because a blocked device is not connected) and says whether they now show the change. That read happens every five minutes, only while a UniFi WiFi Client device exists, and a failed read never stops a check. A client that is a UniFi device, or the computer running Indigo (found by its network address), is never blocked.
+
+An API key is tried first when one is set. The plugin asks the controller for its own site list with the key: a yes means the key is the sign-in and no password is sent, and a refusal (401 or 403) means the controller does not take it for these requests, so the plugin uses the username and password if it has them. A 429 is always a refusal and is never answered with a password. Nothing here has been seen on a controller yet.
+
 ## Power-cycling a PoE port
 
 **Power Cycle PoE Port** asks a UniFi switch, or a gateway with PoE ports, to cut the power on one port for a few seconds and then turn it back on, which restarts whatever is plugged in there. It is the same as pulling the cable out and pushing it back in, without the ladder.

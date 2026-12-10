@@ -2,8 +2,35 @@
 <MenuItems>
 
     <MenuItem id="discoverAPs">
-        <Name>Discover / Create AP Devices</Name>
+        <Name>Discover / Create AP and Switch Devices</Name>
         <CallbackMethod>menu_discover_aps</CallbackMethod>
+    </MenuItem>
+
+    <MenuItem id="addPortDevices">
+        <Name>Add Port Devices for a Switch...</Name>
+        <CallbackMethod>menu_add_port_devices</CallbackMethod>
+        <ConfigUI>
+            <Field id="unifi_controller" type="menu">
+                <Label>UniFi Controller:</Label>
+                <List class="self" method="get_controller_list" dynamicReload="true"/>
+                <CallbackMethod>menuChanged</CallbackMethod>
+            </Field>
+            <Field id="address" type="menu">
+                <Label>Switch or gateway:</Label>
+                <List class="self" method="get_port_host_list" dynamicReload="true"/>
+            </Field>
+            <Field id="which" type="menu" defaultValue="poe">
+                <Label>Make devices for:</Label>
+                <List>
+                    <Option value="poe">Every port that can supply PoE</Option>
+                    <Option value="linked">Every port with a link now</Option>
+                    <Option value="all">Every port</Option>
+                </List>
+            </Field>
+            <Field id="portsNote" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Ports that already have a device are left alone. Each port device adds states, so choose the ports you want to watch rather than all of them.</Label>
+            </Field>
+        </ConfigUI>
     </MenuItem>
 
     <MenuItem id="runAudit">

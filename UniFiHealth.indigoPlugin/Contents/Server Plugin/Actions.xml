@@ -80,6 +80,31 @@
         </ConfigUI>
     </Action>
 
+    <!-- v0.12.0: the same cut-and-restore for the port a UniFi Port device
+         stands for. The device and port come from the device itself. -->
+    <Action id="powerCycleThisPort" deviceFilter="self.unifiPort" uiPath="DeviceActions">
+        <Name>Power Cycle This Port (PoE)</Name>
+        <CallbackMethod>action_power_cycle_port_device</CallbackMethod>
+    </Action>
+
+    <!-- v0.12.0: client control via cmd/stamgr, on a UniFi WiFi Client device.
+         A client that is a UniFi device, or the computer running Indigo, is
+         never blocked. -->
+    <Action id="blockClient" deviceFilter="self.unifiClient" uiPath="DeviceActions">
+        <Name>Block Client</Name>
+        <CallbackMethod>action_block_client</CallbackMethod>
+    </Action>
+
+    <Action id="unblockClient" deviceFilter="self.unifiClient" uiPath="DeviceActions">
+        <Name>Unblock Client</Name>
+        <CallbackMethod>action_unblock_client</CallbackMethod>
+    </Action>
+
+    <Action id="reconnectClient" deviceFilter="self.unifiClient" uiPath="DeviceActions">
+        <Name>Reconnect Client (drop and rejoin Wi-Fi)</Name>
+        <CallbackMethod>action_reconnect_client</CallbackMethod>
+    </Action>
+
     <Action id="refreshData" uiPath="DeviceActions">
         <Name>Refresh UniFi Data Now</Name>
         <CallbackMethod>action_refresh_now</CallbackMethod>

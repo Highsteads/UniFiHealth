@@ -10,7 +10,7 @@
         <Name>UniFi Controller</Name>
         <ConfigUI>
             <Field id="credsLabel" type="label" fontSize="small" fontColor="darkgray">
-                <Label>UniFi credentials are read from IndigoSecrets.py first (UNIFI_HOST / UNIFI_USERNAME / UNIFI_PASSWORD). Enter below only the values IndigoSecrets does not provide. Saving is blocked until host, username and password are all available.</Label>
+                <Label>UniFi credentials are read from IndigoSecrets.py first (UNIFI_HOST / UNIFI_USERNAME / UNIFI_PASSWORD, or UNIFI_API_KEY). Enter below only the values IndigoSecrets does not provide. Saving is blocked until the host and either a username and password or an API key are available.</Label>
             </Field>
             <Field id="address" type="textfield" defaultValue="">
                 <Label>Controller IP / Hostname:</Label>
@@ -23,6 +23,12 @@
             </Field>
             <Field id="password" type="textfield" defaultValue="" secure="true">
                 <Label>Password:</Label>
+            </Field>
+            <Field id="api_key" type="textfield" defaultValue="" secure="true" tooltip="Optional. A UniFi OS API key. Read from IndigoSecrets.py (UNIFI_API_KEY) first.">
+                <Label>API key (optional):</Label>
+            </Field>
+            <Field id="api_key_note" type="label" fontSize="small" fontColor="darkgray">
+                <Label>An API key is tried first. If the controller will not take it for the plugin's requests, the username and password above are used when they are filled in.</Label>
             </Field>
             <Field id="ssl_verify" type="checkbox" defaultValue="false">
                 <Label>Verify SSL:</Label>
@@ -164,6 +170,104 @@
          zone. It performs no action of its own; it just holds the state the
          presence fusion reads. NB type="relay" → native onOffState (do NOT
          declare it) and actionControlDevice is implemented in plugin.py. -->
+    <!-- ============================================================= -->
+    <!-- UniFi Switch (v0.12.0) - auto-created per switch, like an AP.  -->
+    <!-- onOffState is native (SupportsOnState) and means connected.    -->
+    <!-- ============================================================= -->
+    <Device id="unifiSwitch" type="sensor">
+        <Name>UniFi Switch</Name>
+        <ConfigUI>
+            <Field id="SupportsOnState" type="checkbox" defaultValue="true" hidden="true"/>
+            <Field id="SupportsSensorValue" type="checkbox" defaultValue="false" hidden="true"/>
+            <Field id="SupportsStatusRequest" type="checkbox" defaultValue="false" hidden="true"/>
+            <Field id="unifi_controller" type="menu">
+                <Label>UniFi Controller:</Label>
+                <List class="self" method="get_controller_list" dynamicReload="true"/>
+                <CallbackMethod>menuChanged</CallbackMethod>
+            </Field>
+            <Field id="address" type="menu" tooltip="The switch (by MAC).">
+                <Label>Switch:</Label>
+                <List class="self" method="get_switch_list" dynamicReload="true"/>
+            </Field>
+        </ConfigUI>
+        <States>
+            <State id="swState"><ValueType>String</ValueType><TriggerLabel>Switch State</TriggerLabel><ControlPageLabel>Switch State</ControlPageLabel></State>
+            <State id="swSummary"><ValueType>String</ValueType><TriggerLabel>Summary</TriggerLabel><ControlPageLabel>Summary</ControlPageLabel></State>
+            <State id="swModelCode"><ValueType>String</ValueType><TriggerLabel>Model code (raw UniFi)</TriggerLabel><ControlPageLabel>Model code (raw UniFi)</ControlPageLabel></State>
+            <State id="uptimeSeconds"><ValueType>Integer</ValueType><TriggerLabel>Uptime (s)</TriggerLabel><ControlPageLabel>Uptime (s)</ControlPageLabel></State>
+            <State id="rebooted"><ValueType>Boolean</ValueType><TriggerLabel>Recently Rebooted</TriggerLabel><ControlPageLabel>Recently Rebooted</ControlPageLabel></State>
+            <State id="firmwareVersion"><ValueType>String</ValueType><TriggerLabel>Firmware Version</TriggerLabel><ControlPageLabel>Firmware Version</ControlPageLabel></State>
+            <State id="firmwareUpgradable"><ValueType>Boolean</ValueType><TriggerLabel>Firmware Update Available</TriggerLabel><ControlPageLabel>Firmware Update Available</ControlPageLabel></State>
+            <State id="cpuPct"><ValueType>Integer</ValueType><TriggerLabel>CPU %</TriggerLabel><ControlPageLabel>CPU %</ControlPageLabel></State>
+            <State id="memPct"><ValueType>Integer</ValueType><TriggerLabel>Memory %</TriggerLabel><ControlPageLabel>Memory %</ControlPageLabel></State>
+            <State id="loadAvg1"><ValueType>Number</ValueType><TriggerLabel>Load Average (1m)</TriggerLabel><ControlPageLabel>Load Average (1m)</ControlPageLabel></State>
+            <State id="hasTemperature"><ValueType>Boolean</ValueType><TriggerLabel>Has Temperature Sensor</TriggerLabel><ControlPageLabel>Has Temperature Sensor</ControlPageLabel></State>
+            <State id="temperatureC"><ValueType>Integer</ValueType><TriggerLabel>Temperature (C)</TriggerLabel><ControlPageLabel>Temperature (C)</ControlPageLabel></State>
+            <State id="overheating"><ValueType>Boolean</ValueType><TriggerLabel>Overheating</TriggerLabel><ControlPageLabel>Overheating</ControlPageLabel></State>
+            <State id="numPorts"><ValueType>Integer</ValueType><TriggerLabel>Number of Ports</TriggerLabel><ControlPageLabel>Number of Ports</ControlPageLabel></State>
+            <State id="portsUp"><ValueType>Integer</ValueType><TriggerLabel>Ports With a Link</TriggerLabel><ControlPageLabel>Ports With a Link</ControlPageLabel></State>
+            <State id="poePortsOn"><ValueType>Integer</ValueType><TriggerLabel>Ports Supplying PoE</TriggerLabel><ControlPageLabel>Ports Supplying PoE</ControlPageLabel></State>
+            <State id="poeWatts"><ValueType>Number</ValueType><TriggerLabel>PoE Power Supplied (W)</TriggerLabel><ControlPageLabel>PoE Power Supplied (W)</ControlPageLabel></State>
+            <State id="poeBudgetWatts"><ValueType>Integer</ValueType><TriggerLabel>PoE Budget (W)</TriggerLabel><ControlPageLabel>PoE Budget (W)</ControlPageLabel></State>
+            <State id="poeLoadPct"><ValueType>Integer</ValueType><TriggerLabel>PoE Budget Used %</TriggerLabel><ControlPageLabel>PoE Budget Used %</ControlPageLabel></State>
+            <State id="numClients"><ValueType>Integer</ValueType><TriggerLabel>Total Clients</TriggerLabel><ControlPageLabel>Total Clients</ControlPageLabel></State>
+            <State id="uplinkSpeedMbps"><ValueType>Integer</ValueType><TriggerLabel>Uplink Speed (Mbps)</TriggerLabel><ControlPageLabel>Uplink Speed (Mbps)</ControlPageLabel></State>
+            <State id="uplinkMaxMbps"><ValueType>Integer</ValueType><TriggerLabel>Uplink Max Speed (Mbps)</TriggerLabel><ControlPageLabel>Uplink Max Speed (Mbps)</ControlPageLabel></State>
+            <State id="uplinkUnderspeed"><ValueType>Boolean</ValueType><TriggerLabel>Uplink Below Capability</TriggerLabel><ControlPageLabel>Uplink Below Capability</ControlPageLabel></State>
+            <State id="uplinkDevice"><ValueType>String</ValueType><TriggerLabel>Uplink Device</TriggerLabel><ControlPageLabel>Uplink Device</ControlPageLabel></State>
+            <State id="uplinkPort"><ValueType>Integer</ValueType><TriggerLabel>Uplink Device Port</TriggerLabel><ControlPageLabel>Uplink Device Port</ControlPageLabel></State>
+        </States>
+        <UiDisplayStateId>swSummary</UiDisplayStateId>
+    </Device>
+
+    <!-- ============================================================= -->
+    <!-- UniFi Port (v0.12.0) - one per chosen port of a switch or      -->
+    <!-- gateway. onOffState is native and means the port has a link.   -->
+    <!-- ============================================================= -->
+    <Device id="unifiPort" type="sensor">
+        <Name>UniFi Switch Port</Name>
+        <ConfigUI>
+            <Field id="SupportsOnState" type="checkbox" defaultValue="true" hidden="true"/>
+            <Field id="SupportsSensorValue" type="checkbox" defaultValue="false" hidden="true"/>
+            <Field id="SupportsStatusRequest" type="checkbox" defaultValue="false" hidden="true"/>
+            <Field id="unifi_controller" type="menu">
+                <Label>UniFi Controller:</Label>
+                <List class="self" method="get_controller_list" dynamicReload="true"/>
+                <CallbackMethod>menuChanged</CallbackMethod>
+            </Field>
+            <Field id="address" type="menu" tooltip="The switch or gateway the port is on (by MAC).">
+                <Label>Switch or gateway:</Label>
+                <List class="self" method="get_port_host_list" dynamicReload="true"/>
+                <CallbackMethod>menuChanged</CallbackMethod>
+            </Field>
+            <Field id="portIdx" type="menu">
+                <Label>Port:</Label>
+                <List class="self" method="get_port_choice_list" dynamicReload="true"/>
+            </Field>
+        </ConfigUI>
+        <States>
+            <State id="linkState"><ValueType>String</ValueType><TriggerLabel>Link State (up/down/unknown)</TriggerLabel><ControlPageLabel>Link State</ControlPageLabel></State>
+            <State id="portSummary"><ValueType>String</ValueType><TriggerLabel>Summary</TriggerLabel><ControlPageLabel>Summary</ControlPageLabel></State>
+            <State id="portName"><ValueType>String</ValueType><TriggerLabel>Port Name</TriggerLabel><ControlPageLabel>Port Name</ControlPageLabel></State>
+            <State id="linkSpeedMbps"><ValueType>Integer</ValueType><TriggerLabel>Link Speed (Mbps)</TriggerLabel><ControlPageLabel>Link Speed (Mbps)</ControlPageLabel></State>
+            <State id="portMaxMbps"><ValueType>Integer</ValueType><TriggerLabel>Port Maximum Speed (Mbps)</TriggerLabel><ControlPageLabel>Port Maximum Speed (Mbps)</ControlPageLabel></State>
+            <State id="belowCapability"><ValueType>Boolean</ValueType><TriggerLabel>Running Below Port Capability</TriggerLabel><ControlPageLabel>Running Below Port Capability</ControlPageLabel></State>
+            <State id="fullDuplex"><ValueType>Boolean</ValueType><TriggerLabel>Full Duplex</TriggerLabel><ControlPageLabel>Full Duplex</ControlPageLabel></State>
+            <State id="isUplink"><ValueType>Boolean</ValueType><TriggerLabel>Is the Switch's Uplink</TriggerLabel><ControlPageLabel>Is the Switch's Uplink</ControlPageLabel></State>
+            <State id="poeCapable"><ValueType>Boolean</ValueType><TriggerLabel>Can Supply PoE</TriggerLabel><ControlPageLabel>Can Supply PoE</ControlPageLabel></State>
+            <State id="poeMode"><ValueType>String</ValueType><TriggerLabel>PoE Mode</TriggerLabel><ControlPageLabel>PoE Mode</ControlPageLabel></State>
+            <State id="poeOn"><ValueType>Boolean</ValueType><TriggerLabel>Supplying PoE Now</TriggerLabel><ControlPageLabel>Supplying PoE Now</ControlPageLabel></State>
+            <State id="poeWatts"><ValueType>Number</ValueType><TriggerLabel>PoE Power (W)</TriggerLabel><ControlPageLabel>PoE Power (W)</ControlPageLabel></State>
+            <State id="rxKBs"><ValueType>Integer</ValueType><TriggerLabel>Receive Rate (kB/s)</TriggerLabel><ControlPageLabel>Receive Rate (kB/s)</ControlPageLabel></State>
+            <State id="txKBs"><ValueType>Integer</ValueType><TriggerLabel>Transmit Rate (kB/s)</TriggerLabel><ControlPageLabel>Transmit Rate (kB/s)</ControlPageLabel></State>
+            <State id="errorsTotal"><ValueType>Integer</ValueType><TriggerLabel>Errors (receive + transmit)</TriggerLabel><ControlPageLabel>Errors</ControlPageLabel></State>
+            <State id="linkDownCount"><ValueType>Integer</ValueType><TriggerLabel>Link Down Count</TriggerLabel><ControlPageLabel>Link Down Count</ControlPageLabel></State>
+            <State id="clientNames"><ValueType>String</ValueType><TriggerLabel>Clients on the Port</TriggerLabel><ControlPageLabel>Clients on the Port</ControlPageLabel></State>
+            <State id="switchName"><ValueType>String</ValueType><TriggerLabel>Switch Name</TriggerLabel><ControlPageLabel>Switch Name</ControlPageLabel></State>
+        </States>
+        <UiDisplayStateId>portSummary</UiDisplayStateId>
+    </Device>
+
     <Device id="geofenceSwitch" type="relay">
         <Name>Geofence Switch</Name>
         <ConfigUI>
@@ -215,6 +319,8 @@
             <!-- Geofence fusion (v0.6.0): which witness produced the verdict —
                  wifi / geofence / wifi+geofence. -->
             <State id="presenceSource"><ValueType>String</ValueType><TriggerLabel>Presence Source</TriggerLabel><ControlPageLabel>Presence Source</ControlPageLabel></State>
+            <!-- v0.12.0: from the controller's records of every client it has seen. -->
+            <State id="blocked"><ValueType>Boolean</ValueType><TriggerLabel>Blocked on the Controller</TriggerLabel><ControlPageLabel>Blocked on the Controller</ControlPageLabel></State>
         </States>
         <UiDisplayStateId>clientSummary</UiDisplayStateId>
     </Device>

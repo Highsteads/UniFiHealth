@@ -16,7 +16,8 @@ Open these with **Plugins → UniFi Health → Configure**. They apply to everyt
 | **Satisfaction warning threshold** | The satisfaction score below which a UniFi WiFi Client device runs the **A Client Dropped Below the Satisfaction Threshold** trigger. It starts at 80. |
 | **Presence: away after (minutes)** | How long a device you follow must be off your network before it counts as away. It starts at 10, and anything below 2 is treated as 2. Arriving home always counts at once. |
 | **Auto-create AP devices** | Ticked, the plugin creates a device for every access point it finds, including a console with its own Wi-Fi such as a Dream Router. It is ticked to start with. |
-| **Auto-remove AP devices** | Ticked, the plugin deletes an access point's device once you remove the access point from UniFi, unless a trigger, schedule, action group or control page still uses it. It is ticked to start with. [How it works](how-it-works.md) explains the safeguards. |
+| **Auto-remove AP and switch devices** | Ticked, the plugin deletes an access point's or a switch's device once you remove it from UniFi, unless a trigger, schedule, action group or control page still uses it. It is ticked to start with. [How it works](how-it-works.md) explains the safeguards. |
+| **Auto-create switch devices** | New in 0.12.0. Ticked, the plugin creates a device for every UniFi switch it finds. It is ticked to start with. **Discover / Create AP and Switch Devices** makes them whatever this says. Port devices are never made by themselves. |
 | **AP offline grace (minutes)** | How long an access point must be away from the controller before its device goes off. It starts at 3, which rides out the restarts of a firmware update. Set it to 0 to mark an access point offline at once. |
 | **Pushover WiFi alerts** | Ticked, the plugin sends a Pushover message when an access point restarts or the controller device becomes **Unreachable** or **Sign-in refused**. You need the Pushover plugin installed and turned on. It is unticked to start with. |
 | **Log level** | How much the plugin writes to the Event Log. **Info**, to start with, shows what changes. **Debug** adds every step, which helps when asking for help. **Warning** and **Error** keep the log to problems only. |
@@ -32,6 +33,14 @@ UNIFI_HOST     = "192.168.1.1"
 UNIFI_USERNAME = "your-local-unifi-user"
 UNIFI_PASSWORD = "your-password"
 ```
+
+From 0.12.0 you can instead give an API key, made in UniFi under the Integrations settings:
+
+```python
+UNIFI_API_KEY = "your-api-key"
+```
+
+The plugin tries the key first. If the controller will not take it for the plugin's requests, which is possible because UniFi's API keys are meant for its documented interface and this has not been proven, the plugin signs in with the username and password when it has them, and says which one it used in the Event Log. With a key and no password, a controller that refuses the key shows **Sign-in refused**. This is built from the documents, not yet proven.
 
 Change the three values to your own. The plugin comes with `IndigoSecrets_example.py`, inside the plugin, which lists every name it reads. If you use Pushover and want the messages to go to a particular Pushover user, add that user's key too:
 
@@ -50,10 +59,15 @@ Open these by double-clicking the **UniFi Controller** device.
 | **Controller IP / Hostname** | The controller's network address, such as `192.168.1.1`, or its name. Leave it blank if the settings file has it. |
 | **Port** | 443 for a UniFi console such as a Dream Machine or Dream Router, which is how it starts. For the UniFi Network application on a computer, or an older Cloud Key, use the port you reach it on, usually 8443. |
 | **Username** and **Password** | The local account the plugin signs in with. Leave them blank if the settings file has them. |
+| **API key (optional)** | New in 0.12.0. A UniFi OS API key, tried before the username and password. The settings file's `UNIFI_API_KEY` wins over this box. |
 | **Verify SSL** | Leave this unticked unless your controller has a proper security certificate. Most home controllers use one they made themselves, and with this ticked the plugin would refuse to connect to it. It is unticked to start with. A change takes effect when you click **Save**. |
 | **Save without configuring** | Tick this to save the device before you have the sign-in details. It stays idle until you add them. |
 
-The dialog will not save until it has an address, a username and a password, from these boxes or the settings file, unless **Save without configuring** is ticked.
+The dialog will not save until it has an address, and a username and password or an API key, from these boxes or the settings file, unless **Save without configuring** is ticked.
+
+## A switch or port device's settings
+
+The plugin fills in a switch device itself. For a **UniFi Switch Port** device, pick the **UniFi Controller**, the **Switch or gateway** and the **Port** from the lists, which fill in once the controller has connected. The dialog will not save a switch or a port that already has a device.
 
 ## An access point device's settings
 

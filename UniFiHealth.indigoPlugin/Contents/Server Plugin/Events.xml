@@ -41,4 +41,25 @@
         <Name>A Tracked Client Left (presence became away)</Name>
     </Event>
 
+    <!-- v0.12.0 - a UniFi Port device's link changing. Each can be set to one port. -->
+    <Event id="portLinkLost">
+        <Name>A Switch Port Lost Its Link</Name>
+        <ConfigUI>
+            <Field id="portDevice" type="menu" defaultValue="0">
+                <Label>Port:</Label>
+                <List class="self" method="get_port_device_choices" dynamicReload="true"/>
+            </Field>
+        </ConfigUI>
+    </Event>
+
+    <Event id="portLinkRestored">
+        <Name>A Switch Port Link Came Back</Name>
+        <ConfigUI>
+            <Field id="portDevice" type="menu" defaultValue="0">
+                <Label>Port:</Label>
+                <List class="self" method="get_port_device_choices" dynamicReload="true"/>
+            </Field>
+        </ConfigUI>
+    </Event>
+
 </Events>

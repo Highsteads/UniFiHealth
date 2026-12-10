@@ -2,7 +2,7 @@
 <PluginConfig>
 
     <Field id="intro" type="label" fontSize="small" fontColor="darkgray">
-        <Label>UniFi credentials live in IndigoSecrets.py (UNIFI_HOST / UNIFI_USERNAME / UNIFI_PASSWORD) or on the UniFi Controller device. This dialog sets polling, audit thresholds and auto-create behaviour.</Label>
+        <Label>UniFi credentials live in IndigoSecrets.py (UNIFI_HOST / UNIFI_USERNAME / UNIFI_PASSWORD, or UNIFI_API_KEY) or on the UniFi Controller device. This dialog sets polling, audit thresholds and auto-create behaviour.</Label>
     </Field>
 
     <Field id="updateFrequency" type="textfield" defaultValue="60" tooltip="Seconds between controller polls (minimum 30).">
@@ -27,11 +27,15 @@
         <Label>Auto-create AP devices:</Label>
         <Description>Create an Indigo device for every access point found (includes Wi-Fi consoles like the UDR/UDM)</Description>
     </Field>
+    <Field id="autoCreateSwitches" type="checkbox" defaultValue="true">
+        <Label>Auto-create switch devices:</Label>
+        <Description>Create an Indigo device for every switch found</Description>
+    </Field>
     <Field id="autoRemoveAPs" type="checkbox" defaultValue="true">
-        <Label>Auto-remove AP devices:</Label>
+        <Label>Auto-remove AP and switch devices:</Label>
     </Field>
     <Field id="label_autoRemoveAPs_info" type="label">
-        <Label>Delete the Indigo device when its access point is forgotten by the controller. An AP still used by a trigger, schedule or control page is kept and flagged, never deleted.</Label>
+        <Label>Delete the Indigo device when its access point or switch is forgotten by the controller. One still used by a trigger, schedule or control page is kept and flagged, never deleted. Port devices are never removed automatically.</Label>
     </Field>
     <Field id="apOfflineGraceMinutes" type="textfield" defaultValue="3" tooltip="Minutes an AP must be continuously off the controller before it's marked Offline. Rides out reboots / firmware upgrades so they don't fire 'AP down' alerts; a real outage still alerts after this long. 0 = mark offline immediately.">
         <Label>AP offline grace (minutes):</Label>

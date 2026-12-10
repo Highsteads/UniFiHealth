@@ -2,7 +2,7 @@
 
 **See how well your UniFi Wi-Fi is working from Indigo, and which settings are holding it back.**
 
-**Version:** 0.11.1 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later and a UniFi controller
+**Version:** 0.12.0 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later and a UniFi controller
 
 **[Read the full guide](https://highsteads.github.io/UniFiHealth/)** — setting up, what everything means, and what to do when something goes wrong.
 
@@ -22,12 +22,17 @@ This plugin lets [Indigo](https://www.indigodomo.com) keep an eye on a UniFi Wi-
 - **Sends one Pushover message with the cause** when an access point restarts or the controller shows **Unreachable**, if you use the Pushover plugin.
 - **Restarts an access point, flashes its light** so you can find it, **or sets a band's transmit power**, from an Indigo action.
 - **Power-cycles a PoE port** on a UniFi switch or gateway, to restart a stuck camera or hub without a ladder, then checks what the switch reports afterwards, and says plainly when that cannot prove the port lost power.
+- **Shows each switch and the ports you choose** — link and speed, PoE power, traffic and errors — with triggers when a port loses its link or gets it back. *Built from the documents, not yet proven.*
+- **Blocks, unblocks or reconnects a Wi-Fi device** from an Indigo action, and shows which devices the controller has blocked. *Built from the documents, not yet proven.*
+- **Signs in with a UniFi OS API key** if you have one, falling back to the username and password when the controller will not take it. *Built from the documents, not yet proven.*
 
 ## What it works with
 
 The UniFi Network controller, on a UniFi console such as a Dream Machine or Dream Router, on a Cloud Key, or running on a computer. A console with its own Wi-Fi, such as the Dream Router, counts as an access point and gets a device of its own. I run it against a Dream Router.
 
 Power Cycle PoE Port is **Proven here** on a UniFi US-8-60W switch: the switch accepts the request and the port really does lose power. Other UniFi switches, and gateways with PoE ports, are **built from the documents, not yet proven**, and a report of how it went on one would be welcome.
+
+The UniFi Switch and UniFi Switch Port devices, Block, Unblock and Reconnect Client, and API-key sign-in (all new in 0.12.0) are **built from the documents, not yet proven**: they follow the controller's documented fields and commands, checked against other projects' recorded payloads, and none has been seen on this house yet. The plugin says so once in the Event Log the first time each is used.
 
 ## Installing
 
@@ -38,13 +43,15 @@ Power Cycle PoE Port is **Proven here** on a UniFi US-8-60W switch: the switch a
 ## Setting it up
 
 1. Make a local account on your UniFi controller for the plugin, without two-step verification.
-2. Create a **New Device**, choose **UniFi Health** and **UniFi Controller**, and fill in the controller's network address — the four numbers, such as `192.168.1.1`, that you type into a browser to reach it — with the account's username and password. You can keep these in a settings file instead, and the guide shows how.
+2. Create a **New Device**, choose **UniFi Health** and **UniFi Controller**, and fill in the controller's network address — the four numbers, such as `192.168.1.1`, that you type into a browser to reach it — with the account's username and password, or an API key. You can keep these in a settings file (`UNIFI_USERNAME`, `UNIFI_PASSWORD` or `UNIFI_API_KEY`) instead, and the guide shows how.
 3. Within a minute the controller shows **Connected**, and a device appears for each access point in the **UniFi Health** folder.
 4. To follow a phone, create a **UniFi WiFi Client** device and pick the phone from the list.
 
 The [full guide](https://highsteads.github.io/UniFiHealth/) goes through each step, explains every setting, and covers what to do if something does not work.
 
 ## What's new
+
+**v0.12.0** — A **UniFi Switch** device for each switch and a **UniFi Switch Port** device for each port you choose (the plugin menu's **Add Port Devices for a Switch...** makes them), with link, speed, PoE, traffic and error states, a flag for a gigabit port running at 100, and two new triggers for a port losing or regaining its link. **Block Client**, **Unblock Client** and **Reconnect Client** actions on a WiFi Client device, with a **Blocked on the Controller** state. An optional API key (`UNIFI_API_KEY`) for signing in. All of it is built from the documents and recorded payloads, not yet proven on this house, and the Event Log says so the first time each part is used.
 
 **v0.11.1** — The first live power cycle, on a US-8-60W feeding a camera, worked: the port really did lose power and the camera restarted. But the plugin said it was sure on the strength of the switch's connect time, and that time turned out to be when the controller noticed the camera again, about a minute and a half after it had really come back. A camera that restarted by itself just before the request could show the same, so a connect time no longer counts as proof. On a switch that does not report how long a port's link has been up, such as the US-8-60W, a power cycle now always reads **may have lost power**, which is the honest answer rather than a fault. The power cycle itself is proven on the US-8-60W.
 
@@ -74,7 +81,7 @@ Every version is listed in the [version history](https://highsteads.github.io/Un
 
 ## Acknowledgements
 
-The way the plugin recognises the type of controller, signs in and keeps its session is adapted from [FlyingDiver's Indigo-miniUniFi](https://github.com/FlyingDiver/Indigo-miniUniFi), and the access point commands and support for a wide range of controllers were informed by [kw123's unifi plugin](https://github.com/kw123/unifi). Both are MIT-licensed. With thanks to both.
+The way the plugin recognises the type of controller, signs in and keeps its session is adapted from [FlyingDiver's Indigo-miniUniFi](https://github.com/FlyingDiver/Indigo-miniUniFi), and the access point commands and support for a wide range of controllers were informed by [kw123's unifi plugin](https://github.com/kw123/unifi). Both are MIT-licensed. The switch and client commands were checked against [aiounifi](https://github.com/Kane610/aiounifi) and Durosity's UniFi project, both MIT-licensed, whose recorded switch row is the basis of the new tests. With thanks to all of them.
 
 ## Authors & licence
 

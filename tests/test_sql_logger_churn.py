@@ -97,7 +97,7 @@ class FakeSession:
 def plugin():
     p = MOD.Plugin.__new__(MOD.Plugin)
     p.logger = MagicMock()
-    p.pluginPrefs = {"autoCreateAPs": False}
+    p.pluginPrefs = {"autoCreateAPs": False, "autoCreateSwitches": False}
     p.controllers = {}
     p.ap_devices = {}
     p._reap_removed_aps = lambda *a: None

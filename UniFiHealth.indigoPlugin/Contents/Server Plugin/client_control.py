@@ -1,0 +1,114 @@
+#! /usr/bin/env python
+# -*- coding: utf-8 -*-
+# Filename:    client_control.py
+# Description: Pure logic for the client actions (v0.12.0): Block Client,
+#              Unblock Client and Reconnect Client. Which client may be blocked,
+#              which may be reconnected, and what the controller's answers mean.
+#              No Indigo and no network apart from asking this Mac for its own
+#              addresses.
+# Author:      CliveS & Claude Sonnet 5.5
+# Date:        10-12-2026
+# Version:     1.0
+#
+# The commands are POST cmd/stamgr with {"cmd": "block-sta" | "unblock-sta" |
+# "kick-sta", "mac": <client mac>}. Three sources agree: aiounifi's
+# ClientBlockRequest and ClientReconnectRequest (MIT licence), Durosity's UniFi
+# Indigo plugin (MIT, block_client / unblock_client / reconnect_client) and
+# the classic UniFi Network API. They have not been sent from this plugin to
+# the house's controller, so the README marks the actions as built from the
+# documents, not yet proven.
+#
+# Blocked is read from rest/user (a record for every client the controller has
+# seen, with a "blocked" flag), because a blocked client is not connected and
+# so never appears in stat/sta.
+
+import re
+import socket
+
+MAC_RE = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
+
+COMMANDS = {"block": "block-sta", "unblock": "unblock-sta", "reconnect": "kick-sta"}
+
+
+def valid_mac(mac):
+    """The MAC in lower case with colons, or '' when it is not one."""
+    text = str(mac or "").strip().lower().replace("-", ":")
+    return text if MAC_RE.match(text) else ""
+
+
+def local_addresses(controller_host=""):
+    """This computer's own IPv4 addresses, as far as it can tell.
+
+    The address that reaches the controller is found by 'connecting' a UDP
+    socket, which sends nothing. Failures leave that address out, and nothing
+    here raises."""
+    found = set()
+    try:
+        found.update(socket.gethostbyname_ex(socket.gethostname())[2])
+    except OSError:
+        pass
+    for target in (str(controller_host or ""), "192.0.2.1"):
+        if not target:
+            continue
+        sock = None
+        try:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.settimeout(1.0)
+            sock.connect((target, 9))
+            found.add(sock.getsockname()[0])
+        except OSError:
+            pass
+        finally:
+            if sock is not None:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+    found.discard("0.0.0.0")
+    return found
+
+
+def block_refusal(mac, client_row=None, unifi_macs=None, my_addresses=None):
+    """Why this client must not be blocked, or '' when it may be.
+
+    Refused: a MAC that is not one; one of the network's own UniFi devices
+    (blocking an access point or switch cuts the network); and the computer
+    running Indigo, found by its IP address on the controller's row for it,
+    because blocking that cuts the plugin's own link to the controller."""
+    clean = valid_mac(mac)
+    if not clean:
+        return "that is not a valid MAC address"
+    if clean in {str(m).lower() for m in (unifi_macs or ())}:
+        return ("it is one of the network's own UniFi devices, and blocking it would "
+                "cut the network")
+    mine = {str(a) for a in (my_addresses or ()) if a}
+    row = client_row or {}
+    for key in ("ip", "last_ip", "fixed_ip"):
+        if mine and str(row.get(key) or "") in mine:
+            return ("it is the computer running Indigo, and blocking it would cut the "
+                    "plugin's own link to the controller")
+    return ""
+
+
+def reconnect_refusal(client_row):
+    """Why this client cannot be reconnected, or '' when it can. Only a Wi-Fi
+    client that is connected now can be made to reconnect."""
+    if not isinstance(client_row, dict) or not client_row:
+        return "it is not connected, so there is nothing to reconnect"
+    if client_row.get("is_wired") is True:
+        return "it is on a cable, and only a Wi-Fi client can be made to reconnect"
+    return ""
+
+
+def blocked_flag(known_row=None, station_row=None):
+    """True or False from the controller's records, or None when neither says.
+    The record of every known client (rest/user) wins over the live row."""
+    for row in (known_row, station_row):
+        if isinstance(row, dict) and isinstance(row.get("blocked"), bool):
+            return row["blocked"]
+    return None
+
+
+def command_words(kind):
+    """The cmd/stamgr word for 'block', 'unblock' or 'reconnect', or ''."""
+    return COMMANDS.get(kind, "")
