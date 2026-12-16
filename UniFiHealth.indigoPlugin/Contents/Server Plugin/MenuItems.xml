@@ -2,7 +2,7 @@
 <MenuItems>
 
     <MenuItem id="discoverAPs">
-        <Name>Discover / Create AP and Switch Devices</Name>
+        <Name>Discover / Create AP, Switch and Gateway Devices</Name>
         <CallbackMethod>menu_discover_aps</CallbackMethod>
     </MenuItem>
 
@@ -29,6 +29,34 @@
             </Field>
             <Field id="portsNote" type="label" fontSize="small" fontColor="darkgray">
                 <Label>Ports that already have a device are left alone. Each port device adds states, so choose the ports you want to watch rather than all of them.</Label>
+            </Field>
+        </ConfigUI>
+    </MenuItem>
+
+    <MenuItem id="createAllClients">
+        <Name>Create Devices for All Clients...</Name>
+        <CallbackMethod>menu_create_all_clients</CallbackMethod>
+        <ConfigUI>
+            <Field id="dryRun" type="checkbox" defaultValue="true">
+                <Label>List only:</Label>
+                <Description>List the clients that have no device and make nothing</Description>
+            </Field>
+            <Field id="clientsNote" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Run it with List only ticked first and read the list in the Event Log. Then untick it and run it again to make a UniFi Client device for every client listed. Only clients connected now are listed.</Label>
+            </Field>
+        </ConfigUI>
+    </MenuItem>
+
+    <MenuItem id="showRecord">
+        <Name>Show a Device's Record in the Log...</Name>
+        <CallbackMethod>menu_show_record</CallbackMethod>
+        <ConfigUI>
+            <Field id="recordDevice" type="menu">
+                <Label>Device:</Label>
+                <List class="self" method="get_record_device_list" dynamicReload="true"/>
+            </Field>
+            <Field id="recordNote" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Writes what the controller says about the device, so a model not yet proven can be checked. Passwords, keys and serial numbers are removed, MAC addresses keep only their first half and IP addresses only their first two numbers. Names are kept, so read it through before posting it.</Label>
             </Field>
         </ConfigUI>
     </MenuItem>

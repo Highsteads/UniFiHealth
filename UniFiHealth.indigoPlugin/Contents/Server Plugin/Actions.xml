@@ -105,6 +105,63 @@
         <CallbackMethod>action_reconnect_client</CallbackMethod>
     </Action>
 
+    <!-- v0.14.0: switch and access point controls. Built from the documents
+         and other plugins' code, not yet proven on a controller. -->
+    <Action id="locateSwitch" deviceFilter="self.unifiSwitch" uiPath="DeviceActions">
+        <Name>Locate Switch (flash its light)</Name>
+        <CallbackMethod>action_locate_switch</CallbackMethod>
+    </Action>
+
+    <Action id="unlocateSwitch" deviceFilter="self.unifiSwitch" uiPath="DeviceActions">
+        <Name>Stop Locating Switch</Name>
+        <CallbackMethod>action_unlocate_switch</CallbackMethod>
+    </Action>
+
+    <Action id="restartSwitch" deviceFilter="self.unifiSwitch" uiPath="DeviceActions">
+        <Name>Restart Switch</Name>
+        <CallbackMethod>action_restart_switch</CallbackMethod>
+        <ConfigUI>
+            <Field id="restartNote" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Everything on the switch loses its connection for a minute or two. A switch that is the router, that other switches hang from, or that the computer running Indigo reaches the controller through is refused, and one switch is restarted at most once in ten minutes.</Label>
+            </Field>
+        </ConfigUI>
+    </Action>
+
+    <Action id="ledOn" deviceFilter="self.unifiAP,self.unifiSwitch" uiPath="DeviceActions">
+        <Name>Light On (access point or switch)</Name>
+        <CallbackMethod>action_led_on</CallbackMethod>
+    </Action>
+
+    <Action id="ledOff" deviceFilter="self.unifiAP,self.unifiSwitch" uiPath="DeviceActions">
+        <Name>Light Off (access point or switch)</Name>
+        <CallbackMethod>action_led_off</CallbackMethod>
+    </Action>
+
+    <Action id="ledDefault" deviceFilter="self.unifiAP,self.unifiSwitch" uiPath="DeviceActions">
+        <Name>Light Follows the Site Setting (access point or switch)</Name>
+        <CallbackMethod>action_led_default</CallbackMethod>
+    </Action>
+
+    <Action id="disableAP" deviceFilter="self.unifiAP" uiPath="DeviceActions">
+        <Name>Disable Access Point</Name>
+        <CallbackMethod>action_disable_ap</CallbackMethod>
+        <ConfigUI>
+            <Field id="disableNote" type="label" fontSize="small" fontColor="darkgray">
+                <Label>A disabled access point stops serving Wi-Fi until it is enabled again. The last connected access point, a console that is the router, and one the computer running Indigo reaches the controller through are refused. The Event Log says what it cuts off.</Label>
+            </Field>
+        </ConfigUI>
+    </Action>
+
+    <Action id="enableAP" deviceFilter="self.unifiAP" uiPath="DeviceActions">
+        <Name>Enable Access Point</Name>
+        <CallbackMethod>action_enable_ap</CallbackMethod>
+    </Action>
+
+    <Action id="showRecord" deviceFilter="self.unifiAP,self.unifiSwitch,self.unifiGateway,self.unifiClient" uiPath="DeviceActions">
+        <Name>Show This Device's Record in the Log</Name>
+        <CallbackMethod>action_show_record</CallbackMethod>
+    </Action>
+
     <Action id="refreshData" uiPath="DeviceActions">
         <Name>Refresh UniFi Data Now</Name>
         <CallbackMethod>action_refresh_now</CallbackMethod>

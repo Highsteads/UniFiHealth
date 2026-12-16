@@ -4,10 +4,14 @@
 # Description: UniFi Health - WiFi health, client/presence and a config audit
 #              for UniFi controllers (UDM/UDR + legacy). Read-mostly; cmd/devmgr
 #              actions for AP restart / locate and a PoE port power cycle.
-# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (0.7.3-0.9.3, 0.11.0-0.11.1); Claude Fable 5.2 (0.10.0-0.10.1); Claude Opus 5.5 (0.13.0-0.13.1); Claude Sonnet 5.5 (0.12.0)
+# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (0.7.3-0.9.3, 0.11.0-0.11.1); Claude Fable 5.2 (0.10.0-0.10.1); Claude Opus 5.5 (0.13.0-0.14.0); Claude Sonnet 5.5 (0.12.0)
 # Date:        16-12-2026
-# Version:     0.13.1
+# Version:     0.14.0
 #
+# v0.14.0 (16-12-2026): GATEWAY DEVICE, PICKED-DEVICE TRIGGERS, SWITCH AND AP
+#   CONTROLS, FULLER CLIENTS, RECORD DUMP, SITE, NEVER CHANGE THE NETWORK
+#   (docs/changelog.md). New modules gateway.py, network_events.py,
+#   record_dump.py and device_control.py; unifi_api 1.10.
 # v0.13.1 (16-12-2026): AUDIT FOLD-INS (docs/changelog.md). A 403 on a write
 #   signs in again at most once in five minutes (unifi_api 1.9); no answer to
 #   the API key check falls back to the password; a port device clears its
@@ -286,7 +290,7 @@ except ImportError:
 from unifi_api import (UniFiSession, UniFiError, UniFiLoginRefused, UniFiSignInHeld,  # noqa: E402
                        RADIO_NAMES, TX_POWER_MIN_DBM, TX_POWER_MAX_DBM,
                        MIN_RSSI_LOWEST, MIN_RSSI_HIGHEST, write_outcome, clean_host,
-                       clean_port, describe_tx_power)
+                       clean_port, describe_tx_power, clean_site, UniFiReadOnly)
 try:
     from plugin_utils import as_bool as _as_bool
 except ImportError:
@@ -327,6 +331,10 @@ from presence_fusion import fused_presence, presence_source
 import poe_ports  # noqa: E402
 import switch_ports  # noqa: E402
 import client_control  # noqa: E402
+import gateway as gateway_mod  # noqa: E402
+import network_events  # noqa: E402
+import record_dump  # noqa: E402
+import device_control  # noqa: E402
 
 # v0.11.0: Power Cycle PoE Port. The switch answers "ok" whether or not the
 # port drops (measured 27-08-2026), so a request is watched, never trusted.
@@ -375,9 +383,29 @@ UNPROVEN_WORDS = {
     "apikey": ("Signing in with an API key is built from the documents and has not been "
                "proven on a real controller yet. If it works, or does not, please say so "
                "on the plugin's GitHub page."),
+    # v0.14.0
+    "gateway": ("UniFi Gateway devices are built from the controller's gateway rows as "
+                "recorded in other projects' tests, and have not been proven on a real "
+                "gateway yet. If one works, or does not, please say so on the plugin's "
+                "GitHub page."),
+    "cellular": ("The cellular backup states are built from another plugin's reading of a "
+                 "UniFi 5G backup and have not been proven here. If they work, or do not, "
+                 "please say so on the plugin's GitHub page."),
+    "devicecontrol": ("Locate, light on or off, Restart Switch and Disable or Enable Access "
+                      "Point are built from the controller's documented commands and other "
+                      "plugins' code, and have not been proven on a real controller yet. If "
+                      "they work, or do not, please say so on the plugin's GitHub page."),
+    "site": ("A Site other than default is built from the documents and has not been "
+             "proven on a controller with more than one site. If it works, or does not, "
+             "please say so on the plugin's GitHub page."),
 }
 
-PLUGIN_VERSION = "0.13.1"
+# v0.14.0: how long after a Restart Switch, Disable or Enable Access Point
+# request the same device is refused, and after a light change.
+DEVICE_RESTART_WAIT_SECONDS = 600
+LED_WAIT_SECONDS = 60
+
+PLUGIN_VERSION = "0.14.0"
 FOLDER_NAME = "UniFi Health"
 
 
@@ -781,6 +809,69 @@ RADIO_BAND = {"ng": "24", "na": "5", "6e": "6"}
 CLIENT_BAND_UI = {"ng": "2.4", "na": "5", "6e": "6"}
 
 
+def control_states(row):
+    """v0.14.0: the light and enabled settings of a switch or access point,
+    when its row carries them (led_override: on, off or default; disabled)."""
+    out = []
+    if not isinstance(row, dict):
+        return out
+    if "led_override" in row:
+        word = str(row.get("led_override") or "default").strip().lower()
+        out.append({"key": "ledOverride", "value": word if word in ("on", "off") else "default"})
+    if isinstance(row.get("disabled"), bool):
+        out.append({"key": "deviceDisabled", "value": row["disabled"]})
+    return out
+
+
+def client_detail_states(row, devices_by_mac=None):
+    """v0.14.0: the fuller client states from one stat/sta row: address,
+    hostname, connected since, receive and transmit rates, and for a wired
+    client its switch and port. A field the row does not carry is left out, so
+    the state keeps its last reading. Field names from aiounifi's recorded
+    WIRED_CLIENT and WIRELESS_CLIENT rows (MIT): ip, hostname, assoc_time /
+    latest_assoc_time (epoch seconds), uptime (seconds connected), rx_rate and
+    tx_rate (kb/s, Wi-Fi only), wired_rate_mbps (a wired client's link speed),
+    sw_mac and sw_port."""
+    from datetime import datetime
+    out = []
+    if not isinstance(row, dict):
+        return out
+    out.append({"key": "ipAddress", "value": str(row.get("ip") or "")})
+    out.append({"key": "hostname", "value": str(row.get("hostname") or "")})
+    since = _as_int(row.get("latest_assoc_time") or row.get("assoc_time"), None)
+    if since and since > 0:
+        try:
+            out.append({"key": "connectedSince",
+                        "value": datetime.fromtimestamp(since).strftime("%Y-%m-%d %H:%M")})
+            out.append({"key": "connectedSinceEpoch", "value": since})
+        except (OverflowError, OSError, ValueError):
+            pass
+    up = _as_int(row.get("uptime"), None)
+    if up is not None and up >= 0:
+        out.append({"key": "connectedSeconds", "value": up})
+    wired = bool(row.get("is_wired"))
+    if wired:
+        # A wired client's row gives its cable's link speed, not a receive and
+        # transmit rate, so that is what is shown.
+        rate = _as_int(row.get("wired_rate_mbps"), None)
+        if rate is not None and rate > 0:
+            out.append({"key": "linkRateMbps", "value": rate})
+        sw_mac = str(row.get("sw_mac") or "")
+        sw_row = (devices_by_mac or {}).get(sw_mac) or {}
+        out.append({"key": "switchName", "value": str(sw_row.get("name") or sw_row.get("model")
+                                                       or sw_mac)})
+        port = _as_int(row.get("sw_port"), None)
+        out.append({"key": "switchPort", "value": port if port is not None else 0})
+    else:
+        for key, field in (("rxRateKbps", "rx_rate"), ("txRateKbps", "tx_rate")):
+            value = _as_int(row.get(field), None)
+            if value is not None and value >= 0:
+                out.append({"key": key, "value": value})
+        out.append({"key": "switchName", "value": ""})
+        out.append({"key": "switchPort", "value": 0})
+    return out
+
+
 def _is_access_point(data):
     """True when this stat/device entry is an access point. Keyed off the
     controller's own is_access_point flag, with a legacy 'uap' fallback. This
@@ -964,6 +1055,10 @@ class Plugin(indigo.PluginBase):
         self.away_minutes = values["awayMinutes"]
         self.ap_offline_grace_secs = values["apOfflineGraceMinutes"] * 60
         self.pushover_alerts = _as_bool(prefs.get("pushoverAlerts", False))
+        # v0.14.0: Never change the network. Every session asks this before
+        # each write (UniFiSession.writes_allowed), so a change takes effect
+        # at once, with no restart.
+        self.never_change = _as_bool(prefs.get("neverChangeNetwork", False), False)
 
     def validatePrefsConfigUi(self, valuesDict):
         """Review 16-12-2026: refuse a number setting that is not a whole
@@ -1190,6 +1285,7 @@ class Plugin(indigo.PluginBase):
                 (self.ap_devices, "access point", self._update_ap),
                 (self.client_devices, "WiFi Client", self._update_client),
                 (self._reg("switch_devices"), "switch", self._update_switch),
+                (self._reg("gateway_devices"), "gateway", self._update_gateway),
                 (self._reg("port_devices"), "port", self._update_port)):
             for dev_id in list(registry):
                 controller_id = registry.get(dev_id)
@@ -1302,6 +1398,18 @@ class Plugin(indigo.PluginBase):
                 self.logger.debug(f"stateListOrDisplayStateIdChanged({device.name}): {err}")
             self._keep_churn_out_of_sql_logger(device)
             self.next_update = 0.0
+        elif device.deviceTypeId == "unifiGateway":
+            # v0.14.0. The marker is a state a poll always fills.
+            first = not device.states.get("gwState")
+            self._reg("gateway_devices")[device.id] = self._bound_controller(device)
+            self._offer_status_request(device)
+            try:
+                device.stateListOrDisplayStateIdChanged()
+            except Exception as err:
+                self.logger.debug(f"stateListOrDisplayStateIdChanged({device.name}): {err}")
+            if first:
+                self._note_unproven("gateway")
+            self.next_update = 0.0
         elif device.deviceTypeId in ("unifiSwitch", "unifiPort"):
             # v0.12.0. The marker is a state a poll always fills, so a device
             # that has never been polled is the first of its kind, and says so.
@@ -1401,6 +1509,8 @@ class Plugin(indigo.PluginBase):
             self.ap_devices.pop(device.id, None)
         elif device.deviceTypeId == "unifiSwitch":
             self._reg("switch_devices").pop(device.id, None)
+        elif device.deviceTypeId == "unifiGateway":
+            self._reg("gateway_devices").pop(device.id, None)
         elif device.deviceTypeId == "unifiPort":
             self._reg("port_devices").pop(device.id, None)
         elif device.deviceTypeId == "unifiClient":
@@ -1415,7 +1525,7 @@ class Plugin(indigo.PluginBase):
         # so a changed Verify SSL builds a fresh session (it was only read
         # when the session was first made).
         keys = ("address", "port", "username", "password", "api_key", "ssl_verify",
-                "unifi_controller", "geofence_device", "portIdx")
+                "unifi_controller", "geofence_device", "portIdx", "site")
         return any(orig_dev.pluginProps.get(k) != new_dev.pluginProps.get(k) for k in keys)
 
     # -- Geofence fusion (v0.6.0) -------------------------------------------
@@ -1496,7 +1606,7 @@ class Plugin(indigo.PluginBase):
         """Block saving a Controller until it has a host, and a username and
         password or an API key, from IndigoSecrets.py and/or the dialog fields. 'Save without configuring'
         or Cancel let the user out either way, so they're never trapped."""
-        if typeId in ("unifiSwitch", "unifiPort"):
+        if typeId in ("unifiSwitch", "unifiPort", "unifiGateway"):
             errors = self._validate_switch_or_port(valuesDict, typeId, devId)
             if errors:
                 return (False, valuesDict, errors)
@@ -1537,6 +1647,12 @@ class Plugin(indigo.PluginBase):
             clean_port(valuesDict.get("port", ""))
         except UniFiError:
             errors["port"] = "Enter a whole number from 1 to 65535, or leave it blank for 443."
+        # v0.14.0: the Site, cleaned; blank is "default".
+        try:
+            valuesDict["site"] = clean_site(valuesDict.get("site", ""))
+        except UniFiError:
+            errors["site"] = ("Enter the site's short name as UniFi Network shows it in its "
+                              "web address (letters, digits, - and _), or leave it as default.")
         if errors:
             errors["showAlertText"] = "Correct the highlighted field(s)."
             return (False, valuesDict, errors)
@@ -1552,6 +1668,7 @@ class Plugin(indigo.PluginBase):
             errors["unifi_controller"] = "Choose the UniFi controller."
         if mac in ("", POE_NO_DEVICE.lower()):
             errors["address"] = ("Choose the switch." if typeId == "unifiSwitch"
+                                 else "Choose the gateway." if typeId == "unifiGateway"
                                  else "Choose the switch or gateway.")
         idx = None
         if typeId == "unifiPort":
@@ -1567,8 +1684,8 @@ class Plugin(indigo.PluginBase):
                 if typeId == "unifiPort" and poe_ports._as_int(other.pluginProps.get("portIdx")) != idx:
                     continue
                 errors["address"] = f"This is already a device: {other.name}."
-                errors["showAlertText"] = (f"There is already a device for this "
-                                           f"{'switch' if typeId == 'unifiSwitch' else 'port'}: "
+                noun = {"unifiSwitch": "switch", "unifiGateway": "gateway"}.get(typeId, "port")
+                errors["showAlertText"] = (f"There is already a device for this {noun}: "
                                            f"{other.name}.")
                 break
         if errors and "showAlertText" not in errors:
@@ -1639,8 +1756,13 @@ class Plugin(indigo.PluginBase):
                     raise UniFiError("no credentials are set: put UNIFI_* in IndigoSecrets.py or "
                                      "fill in the controller device's settings")
                 kwargs = {"api_key": key} if key else {}
+                site = self._site_of(device)
+                if site != "default":
+                    self._note_unproven("site")
                 session = UniFiSession(host, user, pw, port=port, verify=verify, logger=self.logger,
-                                       read_timeout=CONTROLLER_READ_TIMEOUT, **kwargs)
+                                       read_timeout=CONTROLLER_READ_TIMEOUT, site=site, **kwargs)
+                # v0.14.0: Never change the network, asked before every write.
+                session.writes_allowed = lambda: not self._never_change()
                 # v0.11.0: the session asks before every sign-in, including the
                 # one after a 401 in the middle of a poll, so nothing signs in
                 # while a refused sign-in is being waited out, and it arms that
@@ -1652,6 +1774,17 @@ class Plugin(indigo.PluginBase):
                 if key:
                     self._say_key_outcome(device, session)
             return cache["session"]
+
+    def _never_change(self):
+        """True while the plugin's Never change the network setting is on."""
+        return bool(self.__dict__.get("never_change", False))
+
+    @staticmethod
+    def _site_of(device):
+        """v0.14.0: the controller device's Site, cleaned ("default" when
+        blank). A site the paths cannot carry raises UniFiError."""
+        props = getattr(device, "pluginProps", None) or {}
+        return clean_site(props.get("site", ""))
 
     def _say_key_outcome(self, device, session):
         """One Event Log line the first time an API key is used in a run: how
@@ -1803,6 +1936,8 @@ class Plugin(indigo.PluginBase):
 
         # v0.12.0: a device for each switch not yet represented (own pref)
         self._auto_create_switches(device, cache)
+        # v0.14.0: and for each gateway (own pref)
+        self._auto_create_gateways(device, cache)
 
         # auto-remove devices for APs the controller has forgotten (own pref).
         # Review 16-12-2026: an answer that lists no devices at all is never
@@ -1810,6 +1945,7 @@ class Plugin(indigo.PluginBase):
         if cache["devices_by_mac"]:
             self._reap_removed_aps(device.id, set(cache["devices_by_mac"]))
             self._reap_removed_switches(device.id, set(cache["devices_by_mac"]))
+            self._reap_removed_gateways(device.id, set(cache["devices_by_mac"]))
 
         # the audit needs the Network version (min-RSSI moved in Network 10)
         version = self._controller_version(device, cache, session)
@@ -1872,7 +2008,15 @@ class Plugin(indigo.PluginBase):
         # not ok fires this. No wlan row, or 'unknown' (a site with no access
         # points), is no information, not a fault.
         if wlan and str(wlan).lower() not in ("ok", "unknown") and aps:
-            self._fire_event("wlanDegraded")
+            self._fire_event("wlanDegraded", source_id=device.id)
+
+        # v0.14.0: firmware waiting and clients joining, once per change.
+        try:
+            self._watch_network_changes(device, cache, clients)
+        except Exception as err:
+            if self._is_stop(err):
+                raise
+            self.logger.debug(f"{device.name}: change watch failed: {err}")
 
     def _answered_again(self, device, cache):
         """Clear the failed-check count. v0.9.3: only a miss that was warned
@@ -1971,6 +2115,136 @@ class Plugin(indigo.PluginBase):
             self.logger.warning(f"{controller.name}: could not look for new switches ({err})")
         return made
 
+    def _auto_create_gateways(self, controller, cache, force=False):
+        """v0.14.0: an Indigo device for every gateway the controller lists that
+        has none, unless the Auto-create gateway devices setting is off (force
+        is the Discover menu item). A console that is also the router (a UDR7,
+        type udm) gets one too, beside its access point device. Returns how
+        many were made."""
+        made = 0
+        try:
+            if not force and not _as_bool(self.pluginPrefs.get("autoCreateGateways", True), True):
+                return 0
+            gateways = [(mac, row) for mac, row in cache["devices_by_mac"].items()
+                        if mac and gateway_mod.is_gateway(row)]
+            if not gateways:
+                return 0
+            existing = {d.address for d in indigo.devices.iter("self")
+                        if d.deviceTypeId == "unifiGateway"}
+            folder_id = self._ensure_folder()
+            for mac, row in gateways:
+                if mac in existing:
+                    continue
+                name = self._create_device(
+                    "gateway", mac, f"UniFi Gateway {row.get('name') or mac}",
+                    protocol=indigo.kProtocol.Plugin, deviceTypeId="unifiGateway",
+                    folder=folder_id,
+                    props={"unifi_controller": str(controller.id), "address": mac,
+                           "SupportsStatusRequest": True})
+                if name:
+                    made += 1
+                    existing.add(mac)
+                    self.logger.info(f"Auto-created gateway device: {name}")
+        except Exception as err:
+            if self._is_stop(err):
+                raise
+            self.logger.warning(f"{controller.name}: could not look for new gateways ({err})")
+        return made
+
+    def _reap_removed_gateways(self, controller_id, present_macs):
+        """v0.14.0: the same as the switches (the same pref and grace)."""
+        registry = self._reg("gateway_devices")
+        if registry:
+            self._reap_removed(controller_id, present_macs, registry,
+                               "gw_missing", "gateway", "gwSummary")
+
+    def _indigo_ids_for(self, controller_id, mac, registries=("ap_devices", "switch_devices",
+                                                               "gateway_devices")):
+        """The Indigo device ids of this controller's devices for one UniFi MAC."""
+        mac = str(mac or "").lower()
+        out = set()
+        for name in registries:
+            registry = self.__dict__.get(name) or {}
+            for dev_id, ctrl in list(registry.items()):
+                if ctrl != controller_id:
+                    continue
+                try:
+                    if str(indigo.devices[dev_id].address or "").lower() == mac:
+                        out.add(dev_id)
+                except Exception:
+                    continue
+        return out
+
+    def _watch_network_changes(self, controller, cache, clients):
+        """v0.14.0: Firmware Update Waiting and Client Joined, each once per
+        change. The first answer after the controller device starts (a plugin
+        start, a restart, a settings change) only sets the starting point."""
+        memory = cache.setdefault("fw_memory", {})
+        for mac, row in list((cache.get("devices_by_mac") or {}).items()):
+            if not mac or not isinstance(row, dict):
+                continue
+            kind = ("gateway" if gateway_mod.is_gateway(row)
+                    else "switch" if switch_ports.is_switch(row)
+                    else "access point" if _is_access_point(row) else "")
+            if not kind:
+                continue
+            if network_events.flag_rose(memory, mac, row.get("upgradable")):
+                name = row.get("name") or row.get("model") or mac
+                target = str(row.get("upgrade_to_firmware") or "").strip()
+                to = f" (version {target})" if target else ""
+                self.logger.info(f"{controller.name}: a firmware update{to} is waiting for "
+                                 f"the {kind} {name}.")
+                self._fire_event("firmwareUpdateWaiting",
+                                 source_id=self._indigo_ids_for(controller.id, mac))
+        now_macs = {str(c.get("mac") or "").lower() for c in clients if c.get("mac")}
+        previous = cache.get("join_macs")
+        previous_at = cache.get("join_checked_at")
+        cache["join_macs"] = now_macs
+        cache["join_checked_at"] = cache.get("poll_epoch") or self._now()
+        joined = network_events.joined_clients(previous, clients, previous_at)
+        for item in joined:
+            how = "on a cable" if item["wired"] else (
+                f"on {item['essid']}" if item["essid"] else "on Wi-Fi")
+            first = ", for the first time" if item["new"] else ""
+            self.logger.info(f"{controller.name}: {item['name']} joined the network {how}"
+                             f"{first}.")
+            try:
+                controller.updateStatesOnServer([
+                    {"key": "lastJoinedName", "value": item["name"]},
+                    {"key": "lastJoinedMac", "value": item["mac"]},
+                    {"key": "lastJoinedEssid", "value": item["essid"]},
+                    {"key": "lastJoinedNew", "value": item["new"]}])
+            except Exception as err:
+                self.logger.debug(f"{controller.name}: last joined states: {err}")
+            self._fire_event("clientJoined", source_id=controller.id,
+                             match=lambda props, item=item: network_events.join_wanted(props, item))
+
+    def _update_gateway(self, device):
+        """v0.14.0: one gateway's states from the last poll. Read only. Offline
+        is debounced like a switch's."""
+        cache = self.controllers.get(self._reg("gateway_devices").get(device.id))
+        if not cache:
+            return
+        row = cache["devices_by_mac"].get(device.address)
+        if row is not None and not gateway_mod.is_gateway(row):
+            row = None
+        state = row.get("state") if row else None
+        online_now = (state == 1)
+        offline_secs = self._offline_secs(cache, device.address, online_now)
+        label = (gateway_mod.STATE_WORDS.get(state, "Unavailable") if row else "Offline")
+        if not online_now:
+            if offline_secs >= self.ap_offline_grace_secs:
+                device.updateStatesOnServer(gateway_mod.gateway_offline_states(label))
+                device.updateStateImageOnServer(indigo.kStateImageSel.SensorTripped)
+            else:
+                self._hold_offline(device, label, "gwState", "gwSummary")
+            return
+        states = gateway_mod.gateway_states(row, cache["devices_by_mac"])
+        if any(st["key"] == "cellularPresent" and st["value"] for st in states):
+            self._note_unproven("cellular")
+        device.updateStatesOnServer(states)
+        device.updateStateImageOnServer(indigo.kStateImageSel.SensorOn)
+
     def _refresh_known_clients(self, controller, cache, session):
         """v0.12.0: read the controller's records of every client it has seen
         (rest/user), which is where a blocked client shows, when a WiFi Client
@@ -2035,7 +2309,7 @@ class Plugin(indigo.PluginBase):
         if device.states.get("status") != LOGIN_REFUSED_STATUS:
             device.updateStateOnServer("status", LOGIN_REFUSED_STATUS)
             device.updateStateImageOnServer(indigo.kStateImageSel.SensorTripped)
-            self._fire_event("controllerUnreachable")
+            self._fire_event("controllerUnreachable", source_id=device.id)
         if was_connected:
             title, body = login_refused_words(device.name, err, minutes_text(wait))
             self._pushover("ctrl:" + str(device.id), title, body)
@@ -2078,7 +2352,7 @@ class Plugin(indigo.PluginBase):
         self.logger.warning(f"{device.name}: {err}")
         device.updateStateOnServer("status", "Unreachable")
         device.updateStateImageOnServer(indigo.kStateImageSel.SensorTripped)
-        self._fire_event("controllerUnreachable")
+        self._fire_event("controllerUnreachable", source_id=device.id)
         if was_connected:
             self._pushover("ctrl:" + str(device.id), "The UniFi controller is not answering",
                            f"{device.name} has not answered for "
@@ -2179,7 +2453,19 @@ class Plugin(indigo.PluginBase):
         try:
             www = h.get("www", {})
             wan = h.get("wan", {})
-            batch.append({"key": "wanStatus", "value": www.get("status") or wan.get("status") or "unknown"})
+            wan_word = www.get("status") or wan.get("status") or "unknown"
+            batch.append({"key": "wanStatus", "value": wan_word})
+            # v0.14.0: the internet line lost and back, once per change; the
+            # first reading after a start only sets the starting point.
+            change = network_events.wan_change(cache.setdefault("wan_memory", {}), "wan", wan_word)
+            if change == "lost":
+                self.logger.warning(f"{device.name}: the controller says the internet line "
+                                    f"is down.")
+                self._fire_event("wanLost", source_id=device.id)
+            elif change == "restored":
+                self.logger.info(f"{device.name}: the controller says the internet line is "
+                                 f"back.")
+                self._fire_event("wanRestored", source_id=device.id)
             batch.append({"key": "wanIp", "value": wan.get("wan_ip", "") or ""})
             # Review 16-12-2026: a figure the controller did not send (no
             # gateway, no probe yet) is not written as 0, which reads as a
@@ -2533,7 +2819,7 @@ class Plugin(indigo.PluginBase):
         if rebooted:
             short = device.name.replace("UniFi AP ", "")
             self.logger.warning(f"{device.name}: rebooted (uptime reset)")
-            self._fire_event("apRebooted")
+            self._fire_event("apRebooted", source_id=device.id)
             self._pushover("reboot:" + str(device.address), f"{short} restarted",
                            f"The access point {short} has restarted. Its phones and other "
                            f"Wi-Fi devices may have dropped off for a minute or two.")
@@ -2604,6 +2890,7 @@ class Plugin(indigo.PluginBase):
         states.append({"key": "apState", "value": "Connected"})
         states.append({"key": "firmwareVersion", "value": data.get("version", "") or ""})
         states.append({"key": "firmwareUpgradable", "value": bool(data.get("upgradable"))})
+        states += control_states(data)
         states.append({"key": "cpuPct", "value": int(round(_as_float(sysst.get("cpu"), 0.0)))})
         states.append({"key": "memPct", "value": int(round(_as_float(sysst.get("mem"), 0.0)))})
         states.append({"key": "loadAvg1", "value": _as_float(loadst.get("loadavg_1"), 0.0)})
@@ -2645,12 +2932,12 @@ class Plugin(indigo.PluginBase):
         # v0.8.0: the two audit events, once per new finding, not every check
         if new_findings:
             self.logger.info(f"{device.name}: the settings check found {', '.join(new_findings)}")
-            self._fire_event("configIssueFound")
+            self._fire_event("configIssueFound", source_id=device.id)
         if busy_bands:
             self.logger.info(f"{device.name}: {' and '.join(busy_bands)} busy over the last "
                              f"{UTIL_WINDOW_SECONDS // 60} minutes, over the "
                              f"{self.util_warn}% warning level")
-            self._fire_event("apHighUtilisation")
+            self._fire_event("apHighUtilisation", source_id=device.id)
         # Green (on) when the AP is up - the audit is shown via configOK / auditFlags /
         # the summary, not the status dot. (Offline path above uses the red tripped image.)
         device.updateStateImageOnServer(indigo.kStateImageSel.SensorOn)
@@ -2706,6 +2993,7 @@ class Plugin(indigo.PluginBase):
         if uptime is not None:
             uptimes[device.address] = uptime
         states.append({"key": "rebooted", "value": rebooted})
+        states += control_states(row)
         device.updateStatesOnServer(states)
         if rebooted:
             self.logger.warning(f"{device.name}: rebooted (uptime reset)")
@@ -2819,7 +3107,8 @@ class Plugin(indigo.PluginBase):
             {"key": "presenceChangedUi", "value": datetime.now().strftime("%H:%M %d-%b")},
         ])
         self.logger.info(f"{device.name}: presence -> {new_presence.upper()}")
-        self._fire_event("clientArrived" if new_presence == "home" else "clientLeft")
+        self._fire_event("clientArrived" if new_presence == "home" else "clientLeft",
+                         source_id=device.id)
 
     def _update_client(self, device):
         """Work out presence for one tracked client. Called from the poll
@@ -2921,13 +3210,14 @@ class Plugin(indigo.PluginBase):
             states.append({"key": "signal", "value": signal})
         if sat is not None and sat >= 0:
             states.append({"key": "satisfaction", "value": sat})
+        states += client_detail_states(data, cache["devices_by_mac"])
         blocked = self._client_blocked(cache, device, data)
         states += self._blocked_states(device, blocked)
         device.updateStatesOnServer(states)
         self._set_presence(device, "home")
         device.updateStateImageOnServer(indigo.kStateImageSel.SensorOn)
         if sat is not None and 0 <= sat < self.sat_warn:
-            self._fire_event("clientLowSatisfaction")
+            self._fire_event("clientLowSatisfaction", source_id=device.id)
 
     @staticmethod
     def _blocked_states(device, blocked):
@@ -2974,27 +3264,41 @@ class Plugin(indigo.PluginBase):
         self.event_triggers.pop(trigger.id, None)
 
     @staticmethod
-    def _trigger_wants(trigger, source_id):
-        """v0.12.0: a port trigger may name one port device ('portDevice');
-        blank or 0 means any port."""
+    def _trigger_props(trigger):
         try:
-            wanted = str(trigger.pluginProps.get("portDevice") or "0").strip()
+            return dict(trigger.pluginProps or {})
         except Exception:
-            wanted = "0"
-        return wanted in ("", "0") or wanted == str(source_id)
+            return {}
 
-    def _fire_event(self, event_id, source_id=None):
+    @classmethod
+    def _trigger_wants(cls, trigger, source_id):
+        """v0.12.0: a port trigger may name one port device ('portDevice').
+        v0.14.0: every per-device trigger may name one device ('eventDevice').
+        Blank or 0 means any. source_id may be one id or a set of ids (one
+        UniFi device can have more than one Indigo device: the UDR7 is an
+        access point and a gateway); an empty set matches only 'any'."""
+        props = cls._trigger_props(trigger)
+        if isinstance(source_id, (set, frozenset, list, tuple)):
+            ids = list(source_id) or [None]
+            return any(network_events.wanted_device(props, one) for one in ids)
+        return network_events.wanted_device(props, source_id)
+
+    def _fire_event(self, event_id, source_id=None, match=None):
         """v0.9.1: iterate a snapshot (a trigger can stop processing while
         another runs, which changed the dict mid-loop and raised), and guard
         each execute on its own so one bad trigger cannot skip the rest, or
         abort the poll that fired it.
 
         v0.12.0: source_id, for the port triggers, is the device that fired
-        it; a trigger set to one port runs only for that port."""
+        it; a trigger set to one port runs only for that port. v0.14.0: every
+        device-based event passes its device, and match (a function of the
+        trigger's props) adds the event's own filter, such as a Wi-Fi name."""
         for trigger in list(self.event_triggers.values()):
             if trigger.pluginTypeId != event_id:
                 continue
             if source_id is not None and not self._trigger_wants(trigger, source_id):
+                continue
+            if match is not None and not match(self._trigger_props(trigger)):
                 continue
             try:
                 indigo.trigger.execute(trigger)
@@ -3092,6 +3396,15 @@ class Plugin(indigo.PluginBase):
         items.sort(key=lambda t: t[1].lower())
         return items or [(POE_NO_DEVICE, "- no switch reported yet -")]
 
+    def get_gateway_list(self, filter="", valuesDict=None, typeId="", targetId=0):
+        """v0.14.0: the gateways the controller lists, for the UniFi Gateway dialog."""
+        cache = self.controllers.get(self._dialog_controller_id(valuesDict)) or {}
+        items = [(mac, poe_ports.device_label(row, mac))
+                 for mac, row in (cache.get("devices_by_mac") or {}).items()
+                 if mac and gateway_mod.is_gateway(row)]
+        items.sort(key=lambda t: t[1].lower())
+        return items or [(POE_NO_DEVICE, "- no gateway reported yet -")]
+
     def get_port_host_list(self, filter="", valuesDict=None, typeId="", targetId=0):
         """v0.12.0: every switch, gateway or access point that lists ports, for
         the UniFi Port dialog and the Add Port Devices menu item."""
@@ -3118,6 +3431,31 @@ class Plugin(indigo.PluginBase):
                  if dev.deviceTypeId == "unifiPort"]
         items.sort(key=lambda t: t[1].lower())
         return [("0", "- any port -")] + items
+
+    # v0.14.0: the event dialogs' device menu, by the kind each event is about.
+    EVENT_DEVICE_TYPES = {
+        "apRebooted": ("unifiAP",), "configIssueFound": ("unifiAP",),
+        "apHighUtilisation": ("unifiAP",),
+        "clientLowSatisfaction": ("unifiClient",), "clientArrived": ("unifiClient",),
+        "clientLeft": ("unifiClient",),
+        "controllerUnreachable": ("unifiController",), "wlanDegraded": ("unifiController",),
+        "wanLost": ("unifiController",), "wanRestored": ("unifiController",),
+        "clientJoined": ("unifiController",),
+        "firmwareUpdateWaiting": ("unifiAP", "unifiSwitch", "unifiGateway"),
+    }
+    EVENT_ANY_WORDS = {"unifiAP": "access point", "unifiClient": "client",
+                       "unifiController": "controller", "unifiSwitch": "device",
+                       "unifiGateway": "device"}
+
+    def get_event_device_choices(self, filter="", valuesDict=None, typeId="", targetId=0):
+        """v0.14.0: any device of the event's kind, or one of them."""
+        kinds = self.EVENT_DEVICE_TYPES.get(typeId) or ()
+        items = [(str(dev.id), dev.name) for dev in indigo.devices.iter("self")
+                 if dev.deviceTypeId in kinds]
+        items.sort(key=lambda t: t[1].lower())
+        word = ("device" if len(kinds) > 1
+                else self.EVENT_ANY_WORDS.get(kinds[0] if kinds else "", "device"))
+        return [("0", f"- any {word} -")] + items
 
     def menuChanged(self, valuesDict=None, typeId=None, devId=None):
         return valuesDict
@@ -3241,6 +3579,176 @@ class Plugin(indigo.PluginBase):
 
     def action_unlocate_ap(self, action, device):
         self._ap_command(device, "unset-locate")
+
+    # -- Switch and access point controls (v0.14.0) -------------------------------
+    #
+    # Locate and the light on switches and access points, Restart for
+    # switches, Disable and Enable for access points. Built from the
+    # controller's documented devmgr commands (set-locate, unset-locate,
+    # restart) and, for the light and disabled flag, from durosity's and
+    # kw123's plugins (both MIT), which set led_override and disabled on the
+    # device; see unifi_api.set_device_led. Not yet proven on a controller.
+
+    DEVICE_OPS = {
+        "locate":      ("Locate", "flash its light"),
+        "unlocate":    ("Stop Locating", "stop flashing its light"),
+        "led_on":      ("Light On", "turn its light on"),
+        "led_off":     ("Light Off", "turn its light off"),
+        "led_default": ("Light Follows Site", "follow the site's light setting"),
+        "restart":     ("Restart Switch", "restart"),
+        "disable":     ("Disable Access Point", "be disabled"),
+        "enable":      ("Enable Access Point", "be enabled"),
+    }
+
+    def _controller_id_of(self, device):
+        for name in ("ap_devices", "switch_devices", "gateway_devices", "client_devices"):
+            registry = self.__dict__.get(name) or {}
+            if device.id in registry:
+                return registry[device.id]
+        return None
+
+    def _device_command(self, device, op):
+        """Send one control to a switch or access point, after the checks.
+        A lost reply is "may have" and is never sent again: the next check
+        shows what happened. Returns the outcome word (for tests)."""
+        title, doing = self.DEVICE_OPS.get(op, (op, op))
+        kind = "switch" if device.deviceTypeId == "unifiSwitch" else "access point"
+        title = title.replace("Locate", f"Locate {'Switch' if kind == 'switch' else 'Access Point'}", 1) \
+            if op in ("locate", "unlocate") else title
+        controller_id = self._controller_id_of(device)
+        try:
+            controller = indigo.devices[controller_id]
+        except Exception:
+            self.logger.error(f"{title}: {device.name} has no controller bound, so nothing was sent.")
+            return "not sent"
+        cache = self.controllers.get(controller_id) or {}
+        refused = self._refused_words(controller, cache)
+        if refused:
+            self.logger.error(f"{title}: nothing was sent to {device.name}, because {refused}.")
+            return "not sent"
+        session = cache.get("session")
+        if not cache.get("poll_ok") or session is None:
+            self.logger.error(f"{title}: nothing was sent to {device.name}, because "
+                              f"{controller.name} is not answering at the moment.")
+            return "not sent"
+        if self._never_change():
+            self.logger.error(f"{title}: nothing was sent to {device.name}, because "
+                              f"{UniFiReadOnly()}.")
+            return "not sent"
+        self._note_unproven("devicecontrol")
+        mac = str(device.address or "").lower()
+        devices = cache.get("devices_by_mac") or {}
+        clients = cache.get("clients_by_mac") or {}
+        row = devices.get(device.address) or devices.get(mac)
+        if not isinstance(row, dict) or not row:
+            self.logger.error(f"{title}: nothing was sent to {device.name}, because the "
+                              f"controller does not list it at the moment.")
+            return "not sent"
+        host = self._controller_host(controller)
+        waits = self._reg("device_op_at")
+        now = self._now()
+        wait_key, wait_for = None, 0
+        if op == "restart":
+            path, known = device_control.my_path(devices, clients, self._my_macs(),
+                                                 self._my_addresses(controller))
+            reason = device_control.restart_refusal(row, host, mac in path, devices)
+            if reason:
+                self.logger.error(f"{title}: {device.name} was not restarted, because {reason}.")
+                return "refused here"
+            if not known:
+                self.logger.info(f"{title}: the controller does not say which switch the "
+                                 f"computer running Indigo is on, so that check could not "
+                                 f"be made.")
+            wait_key, wait_for = ("restart", mac), DEVICE_RESTART_WAIT_SECONDS
+        elif op == "disable":
+            reason = device_control.disable_refusal(row, devices, clients, host,
+                                                    self._my_macs(), self._my_addresses(controller))
+            if reason:
+                self.logger.error(f"{title}: {device.name} was not disabled, because {reason}.")
+                return "refused here"
+            wait_key, wait_for = ("disable", mac), DEVICE_RESTART_WAIT_SECONDS
+        elif op in ("led_on", "led_off", "led_default"):
+            wait_key, wait_for = ("led", mac), LED_WAIT_SECONDS
+        if wait_key is not None:
+            last = waits.get(wait_key)
+            if last is not None and now - last < wait_for:
+                left = wait_for - (now - last)
+                self.logger.warning(f"{title}: {device.name} was asked less than "
+                                    f"{minutes_text(wait_for)} ago, so it was not asked again. "
+                                    f"Try again in {minutes_text(max(60, left))}.")
+                return "waiting"
+        cut = (device_control.cut_off_words(devices, clients, mac)
+               if op in ("restart", "disable") else "")
+        try:
+            if op in ("locate", "unlocate", "restart"):
+                cmd = {"locate": "set-locate", "unlocate": "unset-locate"}.get(op, op)
+                result = session.command(device.address, cmd)
+            elif op in ("disable", "enable"):
+                result = session.set_device_disabled(row.get("_id"), mac, op == "disable")
+            else:
+                result = session.set_device_led(row.get("_id"), mac, op.split("_", 1)[1])
+        except UniFiLoginRefused as err:
+            self._login_refused(controller, cache, err)
+            self.logger.error(f"{title}: nothing was sent to {device.name}, because the "
+                              f"controller refused the sign-in.")
+            return "not sent"
+        except UniFiSignInHeld as err:
+            self.logger.error(f"{title}: nothing was sent to {device.name}, because {err}.")
+            return "not sent"
+        except Exception as err:
+            result = None
+            outcome, msg = "unknown", f"the controller did not answer ({err}), so it may have acted"
+        if result is not None:
+            outcome, msg = write_outcome(result)
+        if wait_key is not None and outcome not in ("not sent", "unchanged"):
+            waits[wait_key] = self._now()
+        cut_words = f" This cuts off {cut} until it is back." if cut else ""
+        if outcome in ("done", "unconfirmed"):
+            extra = (" The controller took it, but no longer lists the device to check."
+                     if outcome == "unconfirmed" else "")
+            self.logger.info(f"{title}: {device.name} was told to {doing}.{extra}{cut_words}")
+            self.next_update = 0.0
+        elif outcome == "unchanged":
+            self.logger.info(f"{title}: {device.name}: {msg}.")
+        elif outcome == "unknown":
+            self.logger.warning(f"{title}: {device.name} was asked to {doing}, but {msg}. It "
+                                f"was not sent again; the next check shows what happened."
+                                f"{cut_words}")
+            self.next_update = 0.0
+        elif outcome == "not sent":
+            self.logger.error(f"{title}: nothing reached the controller for {device.name}, so "
+                              f"it cannot have acted ({msg}).")
+        elif outcome == "not stored":
+            self.logger.error(f"{title}: {device.name}: {msg}, so the change did not stick.")
+        else:
+            code = getattr(result, "code", "")
+            why = poe_ports.refusal_words(code) if code else msg
+            self.logger.error(f"{title}: {device.name} did not {doing}, because {why}.")
+        return outcome
+
+    def action_locate_switch(self, action, device):
+        self._device_command(device, "locate")
+
+    def action_unlocate_switch(self, action, device):
+        self._device_command(device, "unlocate")
+
+    def action_restart_switch(self, action, device):
+        self._device_command(device, "restart")
+
+    def action_led_on(self, action, device):
+        self._device_command(device, "led_on")
+
+    def action_led_off(self, action, device):
+        self._device_command(device, "led_off")
+
+    def action_led_default(self, action, device):
+        self._device_command(device, "led_default")
+
+    def action_disable_ap(self, action, device):
+        self._device_command(device, "disable")
+
+    def action_enable_ap(self, action, device):
+        self._device_command(device, "enable")
 
     # -- Client actions (v0.12.0): block, unblock, reconnect ----------------------
 
@@ -3437,6 +3945,17 @@ class Plugin(indigo.PluginBase):
         "unblockClient": ("unifiClient", "a UniFi WiFi Client device"),
         "reconnectClient": ("unifiClient", "a UniFi WiFi Client device"),
         "powerCycleThisPort": ("unifiPort", "a UniFi Port device"),
+        # v0.14.0
+        "locateSwitch": ("unifiSwitch", "a UniFi Switch device"),
+        "unlocateSwitch": ("unifiSwitch", "a UniFi Switch device"),
+        "restartSwitch": ("unifiSwitch", "a UniFi Switch device"),
+        "disableAP": ("unifiAP", "a UniFi Access Point device"),
+        "enableAP": ("unifiAP", "a UniFi Access Point device"),
+        "ledOn": (("unifiAP", "unifiSwitch"), "a UniFi Access Point or Switch device"),
+        "ledOff": (("unifiAP", "unifiSwitch"), "a UniFi Access Point or Switch device"),
+        "ledDefault": (("unifiAP", "unifiSwitch"), "a UniFi Access Point or Switch device"),
+        "showRecord": (("unifiAP", "unifiSwitch", "unifiGateway", "unifiClient"),
+                       "a UniFi Access Point, Switch, Gateway or Client device"),
     }
 
     def _device_action_refusal(self, typeId, devId):
@@ -3446,8 +3965,14 @@ class Plugin(indigo.PluginBase):
             device = indigo.devices[int(devId)]
         except Exception:
             return f"Choose {words} for this action."
-        if device.deviceTypeId != type_id:
+        allowed = type_id if isinstance(type_id, tuple) else (type_id,)
+        if device.deviceTypeId not in allowed:
             return f"Choose {words} for this action."
+        if isinstance(type_id, tuple):
+            return ""
+        if type_id in ("unifiSwitch", "unifiAP"):
+            return "" if str(device.address or "").strip() else (
+                f"{device.name} has no MAC address. Open its settings and choose the device again.")
         if type_id == "unifiClient":
             if not client_control.valid_mac(device.address):
                 return (f"{device.name} has no valid MAC address. Open its settings and "
@@ -3879,6 +4404,10 @@ class Plugin(indigo.PluginBase):
         for controller_id, cache in self.controllers.items():
             made += self._auto_create_switches(indigo.devices[controller_id], cache, force=True)
         self.logger.info(f"Discover switches: created {made} device(s)")
+        made = 0
+        for controller_id, cache in self.controllers.items():
+            made += self._auto_create_gateways(indigo.devices[controller_id], cache, force=True)
+        self.logger.info(f"Discover gateways: created {made} device(s)")
         return True
 
     def menu_add_port_devices(self, valuesDict=None, typeId=None):
@@ -3921,6 +4450,121 @@ class Plugin(indigo.PluginBase):
         self.logger.info(f"Add Port Devices: made {made} port device(s) for "
                          f"{row.get('name') or mac}, and left {len(wanted) - made} that already "
                          f"existed or failed.")
+        return True
+
+    # -- v0.14.0: one record in the log, and a device for every client ----------
+
+    def _record_row(self, device):
+        """(controller cache, the controller's row for this device, what it is)."""
+        controller_id = self._controller_id_of(device)
+        cache = self.controllers.get(controller_id) or {}
+        mac = str(device.address or "")
+        if device.deviceTypeId == "unifiClient":
+            table, what = cache.get("clients_by_mac") or {}, "client"
+            row = table.get(mac) or table.get(mac.lower()) or \
+                (cache.get("known_clients") or {}).get(mac.lower())
+        else:
+            table = cache.get("devices_by_mac") or {}
+            what = {"unifiAP": "access point", "unifiSwitch": "switch",
+                    "unifiGateway": "gateway"}.get(device.deviceTypeId, "device")
+            row = table.get(mac) or table.get(mac.lower())
+        return cache, row, what
+
+    def show_record(self, device):
+        """Write the controller's record for one device to the Event Log, made
+        safe to post (record_dump.mask). Returns True when one was written."""
+        cache, row, what = self._record_row(device)
+        if not cache.get("poll_ok"):
+            self.logger.error(f"Show Record: {device.name}'s controller has not answered yet, "
+                              f"so there is no record to show.")
+            return False
+        if not isinstance(row, dict) or not row:
+            self.logger.error(f"Show Record: the controller's last answer has no record for "
+                              f"{device.name}. A client that is away has none.")
+            return False
+        model = str(row.get("model") or row.get("oui") or "").strip()
+        about = f" (model {model})" if model and what != "client" else ""
+        self.logger.info(f"The controller's record for the {what} {device.name}{about}, "
+                          f"version {PLUGIN_VERSION} of UniFi Health. {record_dump.HOW_MASKED}\n"
+                          f"{record_dump.record_text(row)}")
+        return True
+
+    def action_show_record(self, action, device):
+        self.show_record(device)
+
+    def get_record_device_list(self, filter="", valuesDict=None, typeId="", targetId=0):
+        kinds = ("unifiAP", "unifiSwitch", "unifiGateway", "unifiClient")
+        items = [(str(dev.id), dev.name) for dev in indigo.devices.iter("self")
+                 if dev.deviceTypeId in kinds]
+        items.sort(key=lambda t: t[1].lower())
+        return items or [("0", "- no access point, switch, gateway or client device yet -")]
+
+    def menu_show_record(self, valuesDict=None, typeId=None):
+        dev_id = _as_int((valuesDict or {}).get("recordDevice"), 0)
+        try:
+            device = indigo.devices[dev_id]
+        except Exception:
+            self.logger.error("Show Record: choose a device first.")
+            return True
+        self.show_record(device)
+        return True
+
+    def _clients_to_make(self, controller_id, cache):
+        """[(mac, name)] for every client the controller lists now that has no
+        UniFi Client device yet."""
+        have = {str(d.address or "").lower() for d in indigo.devices.iter("self")
+                if d.deviceTypeId == "unifiClient"}
+        out = []
+        for mac, row in (cache.get("clients_by_mac") or {}).items():
+            low = str(mac or "").lower()
+            if not client_control.valid_mac(low) or low in have:
+                continue
+            name = str(row.get("name") or row.get("hostname") or row.get("oui") or low)
+            out.append((low, name))
+            have.add(low)
+        out.sort(key=lambda t: t[1].lower())
+        return out
+
+    def menu_create_all_clients(self, valuesDict=None, typeId=None):
+        """v0.14.0: a UniFi Client device for every client the controller lists
+        that has none. With List Only ticked (the default) it lists them and
+        makes nothing."""
+        valuesDict = valuesDict or {}
+        dry = _as_bool(valuesDict.get("dryRun", True), True)
+        title = "Create Devices for All Clients"
+        found = False
+        for controller_id, cache in list(self.controllers.items()):
+            if not cache.get("poll_ok"):
+                continue
+            found = True
+            controller = indigo.devices[controller_id]
+            wanted = self._clients_to_make(controller_id, cache)
+            if not wanted:
+                self.logger.info(f"{title}: every client {controller.name} lists already has "
+                                 f"a device.")
+                continue
+            names = ", ".join(name for _mac, name in wanted)
+            if dry:
+                count = len(wanted)
+                self.logger.info(f"{title}: {controller.name} lists {count} client"
+                                 f"{'s' if count != 1 else ''} with no device: {names}. Nothing "
+                                 f"was made. Untick List Only and choose this again to make "
+                                 f"them.")
+                continue
+            folder_id = self._ensure_folder()
+            made = 0
+            for mac, name in wanted:
+                if self._create_device("client", mac, f"UniFi Client {name}",
+                                       protocol=indigo.kProtocol.Plugin,
+                                       deviceTypeId="unifiClient", folder=folder_id,
+                                       props={"unifi_controller": str(controller_id),
+                                              "address": mac, "SupportsStatusRequest": True}):
+                    made += 1
+            self.logger.info(f"{title}: made {made} of {len(wanted)} client devices for "
+                             f"{controller.name}.")
+        if not found:
+            self.logger.error(f"{title}: no controller has answered yet, so there is no list "
+                              f"of clients.")
         return True
 
     def menu_run_audit(self, valuesDict=None, typeId=None):

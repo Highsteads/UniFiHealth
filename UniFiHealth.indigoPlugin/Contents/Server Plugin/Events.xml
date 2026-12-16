@@ -9,36 +9,84 @@
 
     <Event id="apRebooted">
         <Name>An Access Point Rebooted</Name>
+        <ConfigUI>
+            <Field id="eventDevice" type="menu" defaultValue="0">
+                <Label>Access point:</Label>
+                <List class="self" method="get_event_device_choices" dynamicReload="true"/>
+            </Field>
+        </ConfigUI>
     </Event>
 
     <Event id="configIssueFound">
         <Name>Config Audit Found an Issue (wrong setting / over-powered AP)</Name>
+        <ConfigUI>
+            <Field id="eventDevice" type="menu" defaultValue="0">
+                <Label>Access point:</Label>
+                <List class="self" method="get_event_device_choices" dynamicReload="true"/>
+            </Field>
+        </ConfigUI>
     </Event>
 
     <Event id="apHighUtilisation">
         <Name>An AP Band Went Over the Utilisation Threshold</Name>
+        <ConfigUI>
+            <Field id="eventDevice" type="menu" defaultValue="0">
+                <Label>Access point:</Label>
+                <List class="self" method="get_event_device_choices" dynamicReload="true"/>
+            </Field>
+        </ConfigUI>
     </Event>
 
     <Event id="clientLowSatisfaction">
         <Name>A Client Is Below the Satisfaction Threshold (runs at every check)</Name>
+        <ConfigUI>
+            <Field id="eventDevice" type="menu" defaultValue="0">
+                <Label>Client:</Label>
+                <List class="self" method="get_event_device_choices" dynamicReload="true"/>
+            </Field>
+        </ConfigUI>
     </Event>
 
     <Event id="controllerUnreachable">
         <Name>The UniFi Controller Is Unreachable (runs at every check)</Name>
+        <ConfigUI>
+            <Field id="eventDevice" type="menu" defaultValue="0">
+                <Label>Controller:</Label>
+                <List class="self" method="get_event_device_choices" dynamicReload="true"/>
+            </Field>
+        </ConfigUI>
     </Event>
 
     <Event id="wlanDegraded">
         <Name>WLAN Subsystem Health Not OK (runs at every check)</Name>
+        <ConfigUI>
+            <Field id="eventDevice" type="menu" defaultValue="0">
+                <Label>Controller:</Label>
+                <List class="self" method="get_event_device_choices" dynamicReload="true"/>
+            </Field>
+        </ConfigUI>
     </Event>
 
     <!-- Presence (v0.3.0) - fired on debounced home/away transitions of a
          tracked client (instant-home, slow-away). -->
     <Event id="clientArrived">
         <Name>A Tracked Client Arrived (presence became home)</Name>
+        <ConfigUI>
+            <Field id="eventDevice" type="menu" defaultValue="0">
+                <Label>Client:</Label>
+                <List class="self" method="get_event_device_choices" dynamicReload="true"/>
+            </Field>
+        </ConfigUI>
     </Event>
 
     <Event id="clientLeft">
         <Name>A Tracked Client Left (presence became away)</Name>
+        <ConfigUI>
+            <Field id="eventDevice" type="menu" defaultValue="0">
+                <Label>Client:</Label>
+                <List class="self" method="get_event_device_choices" dynamicReload="true"/>
+            </Field>
+        </ConfigUI>
     </Event>
 
     <!-- v0.12.0 - a UniFi Port device's link changing. Each can be set to one port. -->
@@ -58,6 +106,61 @@
             <Field id="portDevice" type="menu" defaultValue="0">
                 <Label>Port:</Label>
                 <List class="self" method="get_port_device_choices" dynamicReload="true"/>
+            </Field>
+        </ConfigUI>
+    </Event>
+
+    <!-- v0.14.0 - each runs once when the change is seen, never on the first
+         reading after a start or a restart, and never at every check. -->
+    <Event id="wanLost">
+        <Name>The Internet Line Was Lost</Name>
+        <ConfigUI>
+            <Field id="eventDevice" type="menu" defaultValue="0">
+                <Label>Controller:</Label>
+                <List class="self" method="get_event_device_choices" dynamicReload="true"/>
+            </Field>
+        </ConfigUI>
+    </Event>
+
+    <Event id="wanRestored">
+        <Name>The Internet Line Came Back</Name>
+        <ConfigUI>
+            <Field id="eventDevice" type="menu" defaultValue="0">
+                <Label>Controller:</Label>
+                <List class="self" method="get_event_device_choices" dynamicReload="true"/>
+            </Field>
+        </ConfigUI>
+    </Event>
+
+    <Event id="firmwareUpdateWaiting">
+        <Name>A Firmware Update Is Waiting (access point, switch or gateway)</Name>
+        <ConfigUI>
+            <Field id="eventDevice" type="menu" defaultValue="0">
+                <Label>Device:</Label>
+                <List class="self" method="get_event_device_choices" dynamicReload="true"/>
+            </Field>
+        </ConfigUI>
+    </Event>
+
+    <Event id="clientJoined">
+        <Name>A Client Joined the Network</Name>
+        <ConfigUI>
+            <Field id="eventDevice" type="menu" defaultValue="0">
+                <Label>Controller:</Label>
+                <List class="self" method="get_event_device_choices" dynamicReload="true"/>
+            </Field>
+            <Field id="ssid" type="textfield" defaultValue="">
+                <Label>Wi-Fi network:</Label>
+            </Field>
+            <Field id="ssidNote" type="label" fontSize="small" fontColor="darkgray" alignWithControl="true">
+                <Label>Blank for any network, wired included. A name (case does not matter) runs only for clients joining that Wi-Fi network.</Label>
+            </Field>
+            <Field id="onlyNew" type="checkbox" defaultValue="true">
+                <Label>Only new clients:</Label>
+                <Description>Only a client the network has never seen before</Description>
+            </Field>
+            <Field id="joinNote" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Untick to run for every client that comes back as well, such as a phone returning home. When more than ten clients join in one check (an access point coming back), only new ones count.</Label>
             </Field>
         </ConfigUI>
     </Event>

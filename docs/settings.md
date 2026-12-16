@@ -16,10 +16,12 @@ Open these with **Plugins → UniFi Health → Configure**. They apply to everyt
 | **Satisfaction warning threshold** | The satisfaction score below which a UniFi WiFi Client device runs the **A Client Is Below the Satisfaction Threshold (runs at every check)** trigger. It starts at 80, and takes 0 to 100. |
 | **Presence: away after (minutes)** | How long a device you follow must be off your network before it counts as away. It starts at 10, and takes 2 to 1440. Arriving home always counts at once. Without a geofence switch, a device also has to be missing from two checks in a row. |
 | **Auto-create AP devices** | Ticked, the plugin creates a device for every access point it finds, including a console with its own Wi-Fi such as a Dream Router. It is ticked to start with. |
+| **Auto-create gateway devices** | New in 0.14.0. Ticked, the plugin creates a read-only device for every UniFi gateway it finds, including a console that is the router. It is ticked to start with. |
 | **Auto-remove AP and switch devices** | Ticked, the plugin deletes an access point's or a switch's device once you remove it from UniFi and it has been missing from three checks in a row, and for at least half an hour, unless a trigger, schedule, action group or control page still uses it. It is ticked to start with. [How it works](how-it-works.md) explains the safeguards. |
 | **Auto-create switch devices** | New in 0.12.0. Ticked, the plugin creates a device for every UniFi switch it finds. It is ticked to start with. **Discover / Create AP and Switch Devices** makes them whatever this says. Port devices are never made by themselves. |
 | **AP offline grace (minutes)** | How long an access point must be away from the controller before its device goes off. It starts at 3, which rides out the restarts of a firmware update, and takes 0 to 1440. Set it to 0 to mark an access point offline at once. The same time applies to switches. |
 | **Pushover WiFi alerts** | Ticked, the plugin sends a Pushover message when an access point restarts or the controller device becomes **Unreachable** or **Sign-in refused**. You need the Pushover plugin installed and turned on. It is unticked to start with. |
+| **Never change the network** | New in 0.14.0. Ticked, UniFi Health only watches: Restart, Locate, the light, Disable and Enable, Block, Unblock, Reconnect, both PoE power cycles, transmit power and Apply Minimum RSSI are all refused before anything is sent, and the Event Log says so. The plugin checks it at the moment each change would be sent, inside the one place the plugin sends changes, so nothing can slip past. It is unticked to start with, and takes effect when you click **Save**. |
 | **Log level** | How much the plugin writes to the Event Log. **Info**, to start with, shows what changes. **Debug** adds every step, which helps when asking for help. **Warning** and **Error** keep the log to problems only. |
 
 The dialog will not save a number setting that is not a whole number in its range, and marks the one to put right. A change takes effect as soon as you click **Save**.
@@ -60,6 +62,7 @@ Open these by double-clicking the **UniFi Controller** device.
 | **Port** | 443 for a UniFi console such as a Dream Machine or Dream Router, which is how it starts. For the UniFi Network application on a computer, or an older Cloud Key, use the port you reach it on, usually 8443. A console reached on another port works too. It must be a whole number from 1 to 65535, or blank for 443. |
 | **Username** and **Password** | The local account the plugin signs in with. Leave them blank if the settings file has them. |
 | **API key (optional)** | New in 0.12.0. A UniFi OS API key, tried before the username and password. The settings file's `UNIFI_API_KEY` wins over this box. |
+| **Site** | New in 0.14.0. The short name of the UniFi site, as UniFi Network shows it in its web address (`/manage/default/...`). Almost every controller has one site, called **default**, which is how it starts. Every request the plugin makes uses it. Letters, digits, `-` and `_` only. **Built from the documents, not yet proven**: this house has one site, so a second has not been tried. |
 | **Verify SSL** | Leave this unticked unless your controller has a proper security certificate. Most home controllers use one they made themselves, and with this ticked the plugin would refuse to connect to it. It is unticked to start with. A change takes effect when you click **Save**. |
 | **Save without configuring** | Tick this to save the device before you have the sign-in details. It shows **Not configured** and stays idle until you add them. |
 
@@ -67,7 +70,7 @@ The dialog will not save until it has an address, and a username and password or
 
 ## A switch or port device's settings
 
-The plugin fills in a switch device itself. For a **UniFi Switch Port** device, pick the **UniFi Controller**, the **Switch or gateway** and the **Port** from the lists, which fill in once the controller has connected. The dialog will not save a switch or a port that already has a device, and says which device has it. If you change the switch or port of an existing port device, its link starts again as **unknown**, so the change itself runs no link trigger.
+The plugin fills in a switch or gateway device itself. For a **UniFi Switch Port** device, pick the **UniFi Controller**, the **Switch or gateway** and the **Port** from the lists, which fill in once the controller has connected. The dialog will not save a switch or a port that already has a device, and says which device has it. If you change the switch or port of an existing port device, its link starts again as **unknown**, so the change itself runs no link trigger.
 
 ## An access point device's settings
 

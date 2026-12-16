@@ -5,7 +5,7 @@ nav_order: 3
 
 # Your devices
 
-The plugin has six kinds of device. It creates the controller, access point and switch devices for you, and you add the others for the things you want to follow. This page explains what each one shows.
+The plugin has seven kinds of device. It creates the controller, access point, switch and gateway devices for you, and you add the others for the things you want to follow. This page explains what each one shows.
 
 A few words come up again and again:
 
@@ -137,6 +137,25 @@ New in 0.12.0. One for each UniFi switch, created by the plugin (untick **Auto-c
 | **Total Clients** | How many devices are connected through it. |
 | **Uplink Speed (Mbps)**, **Uplink Max Speed (Mbps)** and **Uplink Below Capability** | The speed of the link up to the rest of the network, the fastest it could run, and ticked when it runs slower. |
 | **Uplink Device** and **Uplink Device Port** | The device and port at the other end. |
+| **Light Setting (on, off or default)** and **Disabled in UniFi** | New in 0.14.0. The switch's light, where **default** means it follows the site's own setting, and whether it is disabled in UniFi. Shown only when the controller sends them. |
+
+## UniFi Gateway
+
+New in 0.14.0. One for each UniFi gateway, made by the plugin like the switches (untick **Auto-create gateway devices** in the plugin's settings to stop that, or use **Discover / Create AP, Switch and Gateway Devices**). A console that is also your router, such as a Dream Router or Dream Machine, gets one as well as its access point device. Its name is **UniFi Gateway** followed by its name in UniFi. It only reads: nothing on this device changes the gateway. The device is on while the gateway is connected, and goes off after the **AP offline grace** time, like a switch. **Built from the documents, not yet proven** on a real network: the field names come from a gateway row recorded in aiounifi's tests. A line in the forum or on GitHub saying how it went on yours would be welcome, and **Show a Device's Record in the Log** gives the details to send.
+
+| Shown as | What it means |
+|---|---|
+| **Summary** | The line the device list shows: which internet port is in use and the hottest temperature. |
+| **Gateway State** | What the controller says the gateway is doing, such as **Connected** or **Upgrading**. |
+| **Internet Port In Use** | **WAN 1** or **WAN 2**, worked out from the port the gateway says carries its traffic, or **unknown** when it does not say. |
+| **Internet Ports** | How many internet ports the gateway reports. |
+| **WAN 1** and **WAN 2**, each with **Present**, **Up**, **Address** and **Speed (Mbps)** | Each internet port: whether the gateway has it, whether it has a link, its address, its speed, and a line in words such as `WAN 1 is up at 1 Gb/s`. |
+| **Internet Link Speed (Mbps)** and **Internet Port Up For (s)** | The speed of the port in use and how long it has been up. |
+| **CPU %** and **Memory %** | How hard it is working. A figure the gateway does not send keeps its last reading. |
+| **CPU Temperature (C)**, **Board Temperature (C)**, **Hottest Temperature (C)** and **Temperatures** | Its temperature sensors, and a line naming each one. |
+| **Uptime (s)** | How long since it started. |
+| **Firmware Version**, **Firmware Update Available** and **Firmware Version Waiting** | The firmware it runs and the one UniFi has ready. |
+| **Cellular Backup** states | Present, state, carrier, technology (such as 5G) and signal, when a UniFi mobile backup is fitted. These follow the field names in durosity's UniFi plugin and have not been proven here: the Event Log says so the first time they appear. |
 
 ## UniFi Switch Port
 
@@ -180,9 +199,15 @@ The device is on while the device is connected to your network. The device list 
 | **Wired** | Ticked if it is connected by cable. |
 | **Vendor (MAC OUI)** | The maker, as worked out from its hardware address. |
 | **Blocked on the Controller** | New in 0.12.0. Ticked when the controller's records say the device is blocked from the network, and unticked when they say it is not. It is read every five minutes and straight after a **Block Client** or **Unblock Client** action, only while a WiFi Client device exists. When the records say nothing about the device, or have not been read yet, it keeps its last reading, so check **Blocked State Known** before trusting it. |
+| **IP Address** and **Hostname** | New in 0.14.0. Its address on your network, and the name it gives itself. |
+| **Connected Since** and **Connected For (s)** | New in 0.14.0. When it last connected, and for how long. |
+| **Receive Rate (kb/s)** and **Transmit Rate (kb/s)** | New in 0.14.0. The Wi-Fi speeds it is using now. A device on a cable has none. |
+| **Wired Link Speed (Mbps)**, **Switch (wired)** and **Switch Port (wired)** | New in 0.14.0. For a device on a cable, its link speed and the switch and port it is plugged into. |
 | **Blocked State Known** | Ticked when the controller's records said, at the last check, whether the device is blocked. Unticked means **Blocked on the Controller** is an old reading, or was never read. |
 
-While the device is away, the signal, satisfaction and access point states keep the values they had when it was last seen.
+While the device is away, the signal, satisfaction and access point states keep the values they had when it was last seen. The 0.14.0 states are built from the documents, not yet proven on a real network: their field names come from client rows recorded in aiounifi's tests.
+
+To make a device for every client at once, use **Create Devices for All Clients...** on the [plugin menu](plugin-menu.md).
 
 ## Geofence Switch
 

@@ -30,6 +30,12 @@
             <Field id="api_key_note" type="label" fontSize="small" fontColor="darkgray">
                 <Label>An API key is tried first. If the controller will not take it for the plugin's requests, the username and password above are used when they are filled in.</Label>
             </Field>
+            <Field id="site" type="textfield" defaultValue="default" tooltip="The site's short name, as UniFi Network shows it in its web address (/manage/default/...). Most controllers have one site, called default.">
+                <Label>Site:</Label>
+            </Field>
+            <Field id="site_note" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Leave Site as default unless the controller has more than one site. A second site has not been proven yet.</Label>
+            </Field>
             <Field id="ssl_verify" type="checkbox" defaultValue="false">
                 <Label>Verify SSL:</Label>
                 <Description>Verify the controller's TLS certificate (off for self-signed)</Description>
@@ -80,6 +86,12 @@
             <State id="apsNeedingUpdate"><ValueType>Integer</ValueType><TriggerLabel>APs Needing Firmware Update</TriggerLabel><ControlPageLabel>APs Needing Firmware Update</ControlPageLabel></State>
             <State id="neighbourApCount"><ValueType>Integer</ValueType><TriggerLabel>Neighbour APs Visible</TriggerLabel><ControlPageLabel>Neighbour APs Visible</ControlPageLabel></State>
             <State id="rfJson"><ValueType>String</ValueType><TriggerLabel>RF Neighbourhood (JSON)</TriggerLabel><ControlPageLabel>RF Neighbourhood (JSON)</ControlPageLabel></State>
+
+            <!-- v0.14.0 - the last client to join the network -->
+            <State id="lastJoinedName"><ValueType>String</ValueType><TriggerLabel>Last Client to Join</TriggerLabel><ControlPageLabel>Last Client to Join</ControlPageLabel></State>
+            <State id="lastJoinedMac"><ValueType>String</ValueType><TriggerLabel>Last Client to Join (MAC)</TriggerLabel><ControlPageLabel>Last Client to Join (MAC)</ControlPageLabel></State>
+            <State id="lastJoinedEssid"><ValueType>String</ValueType><TriggerLabel>Last Client to Join (Wi-Fi Network)</TriggerLabel><ControlPageLabel>Last Client to Join (Wi-Fi Network)</ControlPageLabel></State>
+            <State id="lastJoinedNew"><ValueType>Boolean</ValueType><TriggerLabel>Last Client to Join Was New</TriggerLabel><ControlPageLabel>Last Client to Join Was New</ControlPageLabel></State>
         </States>
         <UiDisplayStateId>status</UiDisplayStateId>
     </Device>
@@ -146,6 +158,8 @@
             <State id="apState"><ValueType>String</ValueType><TriggerLabel>Device State</TriggerLabel><ControlPageLabel>Device State</ControlPageLabel></State>
             <State id="firmwareVersion"><ValueType>String</ValueType><TriggerLabel>Firmware Version</TriggerLabel><ControlPageLabel>Firmware Version</ControlPageLabel></State>
             <State id="firmwareUpgradable"><ValueType>Boolean</ValueType><TriggerLabel>Firmware Update Available</TriggerLabel><ControlPageLabel>Firmware Update Available</ControlPageLabel></State>
+            <State id="ledOverride"><ValueType>String</ValueType><TriggerLabel>Light Setting (on, off or default)</TriggerLabel><ControlPageLabel>Light Setting (on, off or default)</ControlPageLabel></State>
+            <State id="deviceDisabled"><ValueType>Boolean</ValueType><TriggerLabel>Disabled in UniFi</TriggerLabel><ControlPageLabel>Disabled in UniFi</ControlPageLabel></State>
             <State id="cpuPct"><ValueType>Integer</ValueType><TriggerLabel>CPU %</TriggerLabel><ControlPageLabel>CPU %</ControlPageLabel></State>
             <State id="memPct"><ValueType>Integer</ValueType><TriggerLabel>Memory %</TriggerLabel><ControlPageLabel>Memory %</ControlPageLabel></State>
             <State id="loadAvg1"><ValueType>Number</ValueType><TriggerLabel>Load Average (1m)</TriggerLabel><ControlPageLabel>Load Average (1m)</ControlPageLabel></State>
@@ -194,6 +208,8 @@
             <State id="rebooted"><ValueType>Boolean</ValueType><TriggerLabel>Recently Rebooted</TriggerLabel><ControlPageLabel>Recently Rebooted</ControlPageLabel></State>
             <State id="firmwareVersion"><ValueType>String</ValueType><TriggerLabel>Firmware Version</TriggerLabel><ControlPageLabel>Firmware Version</ControlPageLabel></State>
             <State id="firmwareUpgradable"><ValueType>Boolean</ValueType><TriggerLabel>Firmware Update Available</TriggerLabel><ControlPageLabel>Firmware Update Available</ControlPageLabel></State>
+            <State id="ledOverride"><ValueType>String</ValueType><TriggerLabel>Light Setting (on, off or default)</TriggerLabel><ControlPageLabel>Light Setting (on, off or default)</ControlPageLabel></State>
+            <State id="deviceDisabled"><ValueType>Boolean</ValueType><TriggerLabel>Disabled in UniFi</TriggerLabel><ControlPageLabel>Disabled in UniFi</ControlPageLabel></State>
             <State id="cpuPct"><ValueType>Integer</ValueType><TriggerLabel>CPU %</TriggerLabel><ControlPageLabel>CPU %</ControlPageLabel></State>
             <State id="memPct"><ValueType>Integer</ValueType><TriggerLabel>Memory %</TriggerLabel><ControlPageLabel>Memory %</ControlPageLabel></State>
             <State id="loadAvg1"><ValueType>Number</ValueType><TriggerLabel>Load Average (1m)</TriggerLabel><ControlPageLabel>Load Average (1m)</ControlPageLabel></State>
@@ -214,6 +230,66 @@
             <State id="uplinkPort"><ValueType>Integer</ValueType><TriggerLabel>Uplink Device Port</TriggerLabel><ControlPageLabel>Uplink Device Port</ControlPageLabel></State>
         </States>
         <UiDisplayStateId>swSummary</UiDisplayStateId>
+    </Device>
+
+    <!-- ============================================================= -->
+    <!-- UniFi Gateway (v0.14.0) - auto-created per gateway, read only. -->
+    <!-- A console that is also the router (UDR, UDM) gets one too.     -->
+    <!-- ============================================================= -->
+    <Device id="unifiGateway" type="sensor">
+        <Name>UniFi Gateway</Name>
+        <ConfigUI>
+            <Field id="SupportsOnState" type="checkbox" defaultValue="true" hidden="true"/>
+            <Field id="SupportsSensorValue" type="checkbox" defaultValue="false" hidden="true"/>
+            <Field id="SupportsStatusRequest" type="checkbox" defaultValue="true" hidden="true"/>
+            <Field id="unifi_controller" type="menu">
+                <Label>UniFi Controller:</Label>
+                <List class="self" method="get_controller_list" dynamicReload="true"/>
+                <CallbackMethod>menuChanged</CallbackMethod>
+            </Field>
+            <Field id="address" type="menu" tooltip="The gateway (by MAC).">
+                <Label>Gateway:</Label>
+                <List class="self" method="get_gateway_list" dynamicReload="true"/>
+            </Field>
+            <Field id="gw_note" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Read only: this device shows the gateway and changes nothing on it.</Label>
+            </Field>
+        </ConfigUI>
+        <States>
+            <State id="gwState"><ValueType>String</ValueType><TriggerLabel>Gateway State</TriggerLabel><ControlPageLabel>Gateway State</ControlPageLabel></State>
+            <State id="gwSummary"><ValueType>String</ValueType><TriggerLabel>Summary</TriggerLabel><ControlPageLabel>Summary</ControlPageLabel></State>
+            <State id="gwModelCode"><ValueType>String</ValueType><TriggerLabel>Model code (raw UniFi)</TriggerLabel><ControlPageLabel>Model code (raw UniFi)</ControlPageLabel></State>
+            <State id="firmwareVersion"><ValueType>String</ValueType><TriggerLabel>Firmware Version</TriggerLabel><ControlPageLabel>Firmware Version</ControlPageLabel></State>
+            <State id="firmwareUpgradable"><ValueType>Boolean</ValueType><TriggerLabel>Firmware Update Available</TriggerLabel><ControlPageLabel>Firmware Update Available</ControlPageLabel></State>
+            <State id="upgradeToFirmware"><ValueType>String</ValueType><TriggerLabel>Firmware Version Waiting</TriggerLabel><ControlPageLabel>Firmware Version Waiting</ControlPageLabel></State>
+            <State id="uptimeSeconds"><ValueType>Integer</ValueType><TriggerLabel>Uptime (s)</TriggerLabel><ControlPageLabel>Uptime (s)</ControlPageLabel></State>
+            <State id="cpuPct"><ValueType>Integer</ValueType><TriggerLabel>CPU %</TriggerLabel><ControlPageLabel>CPU %</ControlPageLabel></State>
+            <State id="memPct"><ValueType>Integer</ValueType><TriggerLabel>Memory %</TriggerLabel><ControlPageLabel>Memory %</ControlPageLabel></State>
+            <State id="activeWan"><ValueType>String</ValueType><TriggerLabel>Internet Port In Use</TriggerLabel><ControlPageLabel>Internet Port In Use</ControlPageLabel></State>
+            <State id="wanPortCount"><ValueType>Integer</ValueType><TriggerLabel>Internet Ports</TriggerLabel><ControlPageLabel>Internet Ports</ControlPageLabel></State>
+            <State id="linkSpeedMbps"><ValueType>Integer</ValueType><TriggerLabel>Internet Link Speed (Mbps)</TriggerLabel><ControlPageLabel>Internet Link Speed (Mbps)</ControlPageLabel></State>
+            <State id="wanUptimeSeconds"><ValueType>Integer</ValueType><TriggerLabel>Internet Port Up For (s)</TriggerLabel><ControlPageLabel>Internet Port Up For (s)</ControlPageLabel></State>
+            <State id="wan1Present"><ValueType>Boolean</ValueType><TriggerLabel>WAN 1 Present</TriggerLabel><ControlPageLabel>WAN 1 Present</ControlPageLabel></State>
+            <State id="wan1Up"><ValueType>Boolean</ValueType><TriggerLabel>WAN 1 Up</TriggerLabel><ControlPageLabel>WAN 1 Up</ControlPageLabel></State>
+            <State id="wan1Ip"><ValueType>String</ValueType><TriggerLabel>WAN 1 Address</TriggerLabel><ControlPageLabel>WAN 1 Address</ControlPageLabel></State>
+            <State id="wan1SpeedMbps"><ValueType>Integer</ValueType><TriggerLabel>WAN 1 Speed (Mbps)</TriggerLabel><ControlPageLabel>WAN 1 Speed (Mbps)</ControlPageLabel></State>
+            <State id="wan1Summary"><ValueType>String</ValueType><TriggerLabel>WAN 1</TriggerLabel><ControlPageLabel>WAN 1</ControlPageLabel></State>
+            <State id="wan2Present"><ValueType>Boolean</ValueType><TriggerLabel>WAN 2 Present</TriggerLabel><ControlPageLabel>WAN 2 Present</ControlPageLabel></State>
+            <State id="wan2Up"><ValueType>Boolean</ValueType><TriggerLabel>WAN 2 Up</TriggerLabel><ControlPageLabel>WAN 2 Up</ControlPageLabel></State>
+            <State id="wan2Ip"><ValueType>String</ValueType><TriggerLabel>WAN 2 Address</TriggerLabel><ControlPageLabel>WAN 2 Address</ControlPageLabel></State>
+            <State id="wan2SpeedMbps"><ValueType>Integer</ValueType><TriggerLabel>WAN 2 Speed (Mbps)</TriggerLabel><ControlPageLabel>WAN 2 Speed (Mbps)</ControlPageLabel></State>
+            <State id="wan2Summary"><ValueType>String</ValueType><TriggerLabel>WAN 2</TriggerLabel><ControlPageLabel>WAN 2</ControlPageLabel></State>
+            <State id="cpuTempC"><ValueType>Number</ValueType><TriggerLabel>CPU Temperature (C)</TriggerLabel><ControlPageLabel>CPU Temperature (C)</ControlPageLabel></State>
+            <State id="boardTempC"><ValueType>Number</ValueType><TriggerLabel>Board Temperature (C)</TriggerLabel><ControlPageLabel>Board Temperature (C)</ControlPageLabel></State>
+            <State id="hottestTempC"><ValueType>Number</ValueType><TriggerLabel>Hottest Temperature (C)</TriggerLabel><ControlPageLabel>Hottest Temperature (C)</ControlPageLabel></State>
+            <State id="temperatureSummary"><ValueType>String</ValueType><TriggerLabel>Temperatures</TriggerLabel><ControlPageLabel>Temperatures</ControlPageLabel></State>
+            <State id="cellularPresent"><ValueType>Boolean</ValueType><TriggerLabel>Cellular Backup Present (not yet proven)</TriggerLabel><ControlPageLabel>Cellular Backup Present (not yet proven)</ControlPageLabel></State>
+            <State id="cellularState"><ValueType>String</ValueType><TriggerLabel>Cellular Backup State (not yet proven)</TriggerLabel><ControlPageLabel>Cellular Backup State (not yet proven)</ControlPageLabel></State>
+            <State id="cellularCarrier"><ValueType>String</ValueType><TriggerLabel>Cellular Backup Carrier (not yet proven)</TriggerLabel><ControlPageLabel>Cellular Backup Carrier (not yet proven)</ControlPageLabel></State>
+            <State id="cellularTech"><ValueType>String</ValueType><TriggerLabel>Cellular Backup Technology (not yet proven)</TriggerLabel><ControlPageLabel>Cellular Backup Technology (not yet proven)</ControlPageLabel></State>
+            <State id="cellularSignalPct"><ValueType>Integer</ValueType><TriggerLabel>Cellular Backup Signal % (not yet proven)</TriggerLabel><ControlPageLabel>Cellular Backup Signal % (not yet proven)</ControlPageLabel></State>
+        </States>
+        <UiDisplayStateId>gwSummary</UiDisplayStateId>
     </Device>
 
     <!-- ============================================================= -->
@@ -315,6 +391,17 @@
             <State id="presence"><ValueType>String</ValueType><TriggerLabel>Presence (home/away)</TriggerLabel><ControlPageLabel>Presence</ControlPageLabel></State>
             <State id="minutesSinceSeen"><ValueType>Integer</ValueType><TriggerLabel>Minutes Since Seen</TriggerLabel><ControlPageLabel>Minutes Since Seen</ControlPageLabel></State>
             <State id="lastSeenEpoch"><ValueType>Integer</ValueType><TriggerLabel>Last Seen (epoch)</TriggerLabel><ControlPageLabel>Last Seen (epoch)</ControlPageLabel></State>
+            <!-- v0.14.0 - fuller client details -->
+            <State id="ipAddress"><ValueType>String</ValueType><TriggerLabel>IP Address</TriggerLabel><ControlPageLabel>IP Address</ControlPageLabel></State>
+            <State id="hostname"><ValueType>String</ValueType><TriggerLabel>Hostname</TriggerLabel><ControlPageLabel>Hostname</ControlPageLabel></State>
+            <State id="connectedSince"><ValueType>String</ValueType><TriggerLabel>Connected Since</TriggerLabel><ControlPageLabel>Connected Since</ControlPageLabel></State>
+            <State id="connectedSinceEpoch"><ValueType>Integer</ValueType><TriggerLabel>Connected Since (epoch)</TriggerLabel><ControlPageLabel>Connected Since (epoch)</ControlPageLabel></State>
+            <State id="connectedSeconds"><ValueType>Integer</ValueType><TriggerLabel>Connected For (s)</TriggerLabel><ControlPageLabel>Connected For (s)</ControlPageLabel></State>
+            <State id="rxRateKbps"><ValueType>Integer</ValueType><TriggerLabel>Receive Rate (kb/s)</TriggerLabel><ControlPageLabel>Receive Rate (kb/s)</ControlPageLabel></State>
+            <State id="txRateKbps"><ValueType>Integer</ValueType><TriggerLabel>Transmit Rate (kb/s)</TriggerLabel><ControlPageLabel>Transmit Rate (kb/s)</ControlPageLabel></State>
+            <State id="linkRateMbps"><ValueType>Integer</ValueType><TriggerLabel>Wired Link Speed (Mbps)</TriggerLabel><ControlPageLabel>Wired Link Speed (Mbps)</ControlPageLabel></State>
+            <State id="switchName"><ValueType>String</ValueType><TriggerLabel>Switch (wired)</TriggerLabel><ControlPageLabel>Switch (wired)</ControlPageLabel></State>
+            <State id="switchPort"><ValueType>Integer</ValueType><TriggerLabel>Switch Port (wired)</TriggerLabel><ControlPageLabel>Switch Port (wired)</ControlPageLabel></State>
             <State id="presenceChangedUi"><ValueType>String</ValueType><TriggerLabel>Presence Changed At</TriggerLabel><ControlPageLabel>Presence Changed At</ControlPageLabel></State>
             <!-- Geofence fusion (v0.6.0): which witness produced the verdict -
                  wifi / geofence / wifi+geofence. -->

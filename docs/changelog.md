@@ -7,6 +7,20 @@ nav_order: 9
 
 The newest version is at the top.
 
+## 0.14.0 — 16 December 2026
+
+**A gateway device, triggers that pick their device, more controls for switches and access points, fuller clients, a record dump, a Site setting, and a setting that turns the plugin into a watcher only.** Everything in this version is **built from the documents, not yet proven** on a real network: the field names come from the controller's documented commands and from rows recorded in aiounifi's tests (MIT), and the Event Log says so once the first time each part is used.
+
+- **UniFi Gateway device.** Made like the switches (setting **Auto-create gateway devices**, ticked to start with). Both internet ports and which one is in use, link speed, temperatures, CPU, memory, uptime and firmware, and a cellular backup's state, carrier, technology and signal when one is fitted (field names from durosity's UniFi plugin, MIT). It only reads. The controller device keeps all its own states.
+- **Triggers can pick their device.** Every trigger about one device has a device list, with **any** to start with; triggers made before 0.14.0 still run for any device. The port triggers keep their port list.
+- **Four new triggers:** **The Internet Line Was Lost**, **The Internet Line Came Back**, **A Firmware Update Is Waiting** (access point, switch or gateway) and **A Client Joined the Network** (optionally on one Wi-Fi network, and only for devices never seen before, to start with). Each runs once per change, never on the first reading after a start, and a wave of more than ten devices joining at once counts only the never-seen ones.
+- **Switch and access point controls.** **Locate Switch** and **Stop Locating Switch**; **Light On**, **Light Off** and **Light Follows the Site Setting** on an access point or switch, read back and held to once a minute; **Restart Switch**, refused for the router, the controller's own address, a switch not connected, one other switches hang from, and the one this Mac reaches the controller through, and held to once in ten minutes; **Disable Access Point** and **Enable Access Point**, with Disable refused for the router, the only connected access point and the one this Mac uses, and the Event Log saying how many clients it cut off. A lost reply says "may have", is read back, and is never sent again. The light and the disabled setting are written the way durosity's and kw123's plugins write them (both MIT), through the device's `upd` record, and through `rest/device` on an older controller.
+- **Fuller client devices:** address, network name, when it connected and for how long, Wi-Fi receive and transmit speeds, and for a device on a cable its link speed, switch and port. **Create Devices for All Clients...** lists the clients with no device first, and makes them only when **List only** is unticked.
+- **Show a Device's Record in the Log**, on the plugin menu and as an action, for an access point, switch, gateway or client. Passwords, keys, tokens, serial numbers, `x_` fields and map positions are taken out; each MAC keeps only its maker's half and each address its first two numbers.
+- **Site** on the controller device, **default** to start with, used in every request. Not proven: this house has one site.
+- **Never change the network**, a plugin setting, unticked to start with. Ticked, every change the plugin could make is refused before it is sent, checked in the one place every change goes out, and the Event Log says so.
+- New tests for every part, built from aiounifi's recorded rows (with made-up addresses) and durosity's field names.
+
 ## 0.13.1 — 16 December 2026
 
 **Three fixes found when the 0.13.0 work was checked again by a second reader.**

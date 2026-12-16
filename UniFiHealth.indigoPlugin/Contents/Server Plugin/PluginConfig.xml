@@ -31,8 +31,12 @@
         <Label>Auto-create switch devices:</Label>
         <Description>Create an Indigo device for every switch found</Description>
     </Field>
+    <Field id="autoCreateGateways" type="checkbox" defaultValue="true">
+        <Label>Auto-create gateway devices:</Label>
+        <Description>Create a read-only Indigo device for every gateway found</Description>
+    </Field>
     <Field id="autoRemoveAPs" type="checkbox" defaultValue="true">
-        <Label>Auto-remove AP and switch devices:</Label>
+        <Label>Auto-remove AP, switch and gateway devices:</Label>
     </Field>
     <Field id="label_autoRemoveAPs_info" type="label">
         <Label>Delete the Indigo device when its access point or switch is forgotten by the controller. One still used by a trigger, schedule or control page is kept and flagged, never deleted. Port devices are never removed automatically.</Label>
@@ -43,6 +47,15 @@
     <Field id="pushoverAlerts" type="checkbox" defaultValue="false">
         <Label>Pushover WiFi alerts:</Label>
         <Description>Page once with the cause (AP rebooted / controller unreachable) instead of the symptom flapping</Description>
+    </Field>
+
+    <Field id="sep_readonly" type="separator"/>
+    <Field id="neverChangeNetwork" type="checkbox" defaultValue="false">
+        <Label>Never change the network:</Label>
+        <Description>Refuse every action and menu item that would change anything</Description>
+    </Field>
+    <Field id="label_neverChange" type="label" fontSize="small" fontColor="darkgray">
+        <Label>Tick this to run UniFi Health as a watcher only. Restart, Locate, the light, Disable and Enable, Block, Unblock, Reconnect, PoE power cycles, transmit power and minimum RSSI are all refused before anything is sent, with a line in the Event Log saying so. Reading the network carries on as normal.</Label>
     </Field>
 
     <Field id="sep2" type="separator"/>

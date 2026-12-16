@@ -5,10 +5,20 @@
 #              UniFiHealth plugin. Handles UniFi OS (UDM/UDR) and legacy
 #              controllers. Read endpoints for health/diagnostics; cmd/devmgr
 #              for AP restart / PoE power-cycle / locate.
-# Author:      CliveS & Claude Opus 4.8; Claude Opus 5.5 (1.2-1.4, 1.6, 1.8); Claude Fable 5.2 (1.5); Claude Sonnet 5.5 (1.7)
+# Author:      CliveS & Claude Opus 4.8; Claude Opus 5.5 (1.2-1.4, 1.6, 1.8, 1.10); Claude Fable 5.2 (1.5); Claude Sonnet 5.5 (1.7)
 # Date:        16-12-2026
-# Version:     1.9
+# Version:     1.10
 #
+# v1.10 (16-12-2026, UniFi Health 0.14.0): site -- the session's UniFi site
+#   (the short name in the controller's own paths, "default" unless set), used
+#   by every site-scoped read and write; clean_site checks it. writes_allowed
+#   -- a callable the caller sets; while it answers False every write is
+#   refused in _write, the one place a write is sent, before any sign-in, with
+#   UniFiReadOnly (the plugin's "Never change the network" setting).
+#   set_device_led and set_device_disabled -- led_override and disabled on one
+#   device through upd/device/<_id> (rest/device when the controller has no
+#   upd route), read back from the device's own row. Built from the documents
+#   and the rivals' code, not yet proven on a controller.
 # v1.9 (16-12-2026, audit of 0.13.0): a 403 on a write signs in again at most
 #   once in five minutes (WRITE_403_SIGN_IN_SECONDS); a later 403 inside that
 #   time is the controller's answer, so a trigger that loops Locate against a
@@ -192,7 +202,20 @@ class UniFiSignInHeld(UniFiError):
 
 class UniFiNotSent(UniFiError):
     """A command was not sent at all, so it cannot have acted (v1.6)."""
-    pass
+    code = ""
+
+
+READ_ONLY_WORDS = ("the plugin's Never change the network setting is on, so it sends "
+                   "nothing that would change the network")
+
+
+class UniFiReadOnly(UniFiNotSent):
+    """A write refused before it was sent, because the caller's writes_allowed
+    answered False (v1.10). Nothing reached the controller."""
+    code = "read-only"
+
+    def __init__(self):
+        super().__init__(READ_ONLY_WORDS)
 
 
 # v1.8: what a write came to. Each write returns a WriteResult, which still
@@ -274,6 +297,22 @@ def clean_port(port):
     return number
 
 
+SITE_WORDS = ("the controller's Site setting must be the site's short name, such as "
+              "default: letters, digits, hyphens and underscores only")
+
+
+def clean_site(site):
+    """The UniFi site's short name, as the controller's paths use it (v1.10).
+    Blank gives "default"; anything with a character a path cannot carry
+    raises UniFiError in plain words, so it never reaches a URL."""
+    text = str(site if site is not None else "").strip()
+    if not text:
+        return "default"
+    if len(text) > 64 or not all(ch.isascii() and (ch.isalnum() or ch in "-_") for ch in text):
+        raise UniFiError(f'{SITE_WORDS} (it is "{text[:20]}")')
+    return text
+
+
 def as_verify(value):
     """Verify SSL as a real bool (v1.8). requests reads a string as the path
     of a certificate bundle, so "false" must never reach it."""
@@ -300,7 +339,7 @@ class UniFiSession:
     plus cmd/devmgr commands (restart / power-cycle / locate)."""
 
     def __init__(self, host, username, password, port=443, verify=False,
-                 timeout=8.0, logger=None, read_timeout=None, api_key=""):
+                 timeout=8.0, logger=None, read_timeout=None, api_key="", site="default"):
         # v1.8: the host and port are cleaned and checked here, once, so a
         # typing slip reads as plain words instead of a Python error.
         self.host     = clean_host(host)
@@ -309,6 +348,8 @@ class UniFiSession:
         self.username = username
         self.password = password
         self.port     = clean_port(port)
+        # v1.10: the UniFi site every site-scoped path uses.
+        self.site     = clean_site(site)
         self.verify   = as_verify(verify)
         self.timeout  = float(timeout)
         # v1.4: how long a read (GET) waits for the answer once connected.
@@ -329,6 +370,9 @@ class UniFiSession:
         self.base     = None
         # v1.6: None, or a callable answering False while sign-ins must wait.
         self.sign_in_allowed = None
+        # v1.10: None, or a callable answering False while nothing may change
+        # the network (the plugin's Never change the network setting).
+        self.writes_allowed = None
         # v1.6: None, or a callable given the UniFiLoginRefused, called inside
         # the sign-in lock so the caller's wait is armed before any other
         # thread waiting for the lock can try.
@@ -395,8 +439,12 @@ class UniFiSession:
     def _login_url(self):
         return f"{self.base}/api/auth/login" if self.unifi_os else f"{self.base}/api/login"
 
-    def _api(self, path, site="default"):
-        return f"{self.base}{self._prefix}/s/{site}/{path}"
+    def _site(self, site=None):
+        """The site for one path: the one asked for, else the session's."""
+        return clean_site(site) if site else self.site
+
+    def _api(self, path, site=None):
+        return f"{self.base}{self._prefix}/s/{self._site(site)}/{path}"
 
     @staticmethod
     def _take_csrf(http, response):
@@ -621,7 +669,7 @@ class UniFiSession:
         return (self.timeout, float(read_timeout) if read_timeout else self.read_timeout)
 
     # -- raw GET (re-login once on 401) -----------------------------------
-    def _get(self, path, site="default", read_timeout=None):
+    def _get(self, path, site=None, read_timeout=None):
         """The data list of one read. v1.8: only a 200 whose body is an object,
         whose meta.rc (when given) is "ok" and whose data is a list counts; any
         other answer raises UniFiHTTPError, so an error the controller sends
@@ -661,20 +709,20 @@ class UniFiSession:
         return data
 
     # -- read endpoints -----------------------------------------------------
-    def get_devices(self, site="default"):
+    def get_devices(self, site=None):
         """stat/device: APs, switches, gateway, with radio_table (+ _stats)."""
         return self._get("stat/device", site)
 
-    def get_clients(self, site="default"):
+    def get_clients(self, site=None):
         """stat/sta: connected clients with signal / satisfaction / ap_mac."""
         return self._get("stat/sta", site)
 
-    def get_health(self, site="default"):
+    def get_health(self, site=None):
         """stat/health: per-subsystem (wlan / wan / www / lan) status, incl.
         the controller's periodic ISP speedtest result and internet latency."""
         return self._get("stat/health", site)
 
-    def get_speedtests(self, site="default"):
+    def get_speedtests(self, site=None):
         """The gateway's stored speed tests, oldest first: one row for each
         test on each internet port.
 
@@ -688,7 +736,7 @@ class UniFiSession:
         http = self._http()
         if not self.unifi_os:
             return []
-        url = f"{self.base}/proxy/network/v2/api/site/{site}/speedtest"
+        url = f"{self.base}/proxy/network/v2/api/site/{self._site(site)}/speedtest"
         r = http.get(url, timeout=self._read_timeouts())
         if r.status_code == 401:
             self._log("session expired (401), signing in again")
@@ -702,7 +750,7 @@ class UniFiSession:
         rows = body.get("data", []) if isinstance(body, dict) else body
         return rows if isinstance(rows, list) else []
 
-    def get_device_now(self, mac, site="default", timeout=5.0):
+    def get_device_now(self, mac, site=None, timeout=5.0):
         """One device's stat/device row, read on the session already open, or
         None when the answer holds no row for that MAC (v1.6).
 
@@ -730,12 +778,12 @@ class UniFiSession:
                 return row
         return None
 
-    def get_rogue_aps(self, site="default"):
+    def get_rogue_aps(self, site=None):
         """stat/rogueap: neighbouring / rogue BSSIDs the APs can hear. Powers
         the RF-neighbourhood (co-channel congestion) analysis."""
         return self._get("stat/rogueap", site)
 
-    def get_sysinfo(self, site="default"):
+    def get_sysinfo(self, site=None):
         """stat/sysinfo: one row of controller/console build info. Returns the
         single row (or {}); the caller wants version, not a list."""
         rows = self._get("stat/sysinfo", site)
@@ -757,6 +805,10 @@ class UniFiSession:
 
         v1.8: the URL is built after the session is in hand, because the sign-in
         is what sets base and the path prefix."""
+        # v1.10: the one gate every write passes, before any sign-in or send.
+        allowed = self.writes_allowed
+        if allowed is not None and not allowed():
+            raise UniFiReadOnly()
         http = self.session             # read once: another thread may close it
         if http is None and not sign_in:
             raise UniFiNotSent("the connection to the controller had been closed")
@@ -800,10 +852,10 @@ class UniFiSession:
             self._take_csrf(http, r)
         return r
 
-    def _post_command(self, body, site="default", sign_in=True, endpoint="devmgr", retry_403=True):
+    def _post_command(self, body, site=None, sign_in=True, endpoint="devmgr", retry_403=True):
         """POST one cmd/<endpoint> body (devmgr for devices, stamgr for
         clients) and return the response. See _write."""
-        return self._write("post", lambda: f"{self.base}{self._prefix}/s/{site}/cmd/{endpoint}",
+        return self._write("post", lambda: f"{self.base}{self._prefix}/s/{self._site(site)}/cmd/{endpoint}",
                            body, sign_in=sign_in, retry_403=retry_403)
 
     @staticmethod
@@ -826,7 +878,7 @@ class UniFiSession:
             return WriteResult("not sent", "nothing was sent, because sign-ins are on hold "
                                            "after the controller refused one")
         except UniFiNotSent as err:
-            return WriteResult("not sent", f"nothing was sent, because {err}")
+            return WriteResult("not sent", f"nothing was sent, because {err}", err.code)
         except Exception as err:
             return WriteResult("unknown", f"the controller did not answer ({err}), so it may "
                                           f"have acted")
@@ -847,7 +899,7 @@ class UniFiSession:
         return WriteResult("refused", f"the controller refused it without saying why "
                                       f"(it answered {status})")
 
-    def command(self, mac, cmd, site="default", **extra):
+    def command(self, mac, cmd, site=None, **extra):
         """Issue a devmgr command (restart, set-locate, unset-locate). Returns a
         WriteResult: done, refused (with the controller's code), unknown (no
         answer, or a 5xx: it may have acted) or not sent. A refused sign-in
@@ -858,7 +910,7 @@ class UniFiSession:
 
     STATION_COMMANDS = ("block-sta", "unblock-sta", "kick-sta")
 
-    def station_command(self, mac, cmd, site="default"):
+    def station_command(self, mac, cmd, site=None):
         """Block, unblock or reconnect one client: POST cmd/stamgr (v1.7).
         Returns a WriteResult, like command(). `cmd` is one of
         STATION_COMMANDS and `mac` is lower-cased. kick-sta is answered ok
@@ -869,14 +921,14 @@ class UniFiSession:
         body = {"cmd": cmd, "mac": str(mac or "").strip().lower()}
         return self._command_result(lambda: self._post_command(body, site, endpoint="stamgr"))
 
-    def get_known_clients(self, site="default", read_timeout=None):
+    def get_known_clients(self, site=None, read_timeout=None):
         """rest/user: a record for every client the controller has seen, with
         its blocked flag (v1.7). A blocked client is not connected, so it is
         in no stat/sta answer. Can be long on a busy network; an action passes
         a short read_timeout (v1.8)."""
         return self._get("rest/user", site, read_timeout=read_timeout)
 
-    def power_cycle_port(self, mac, port_idx, site="default"):
+    def power_cycle_port(self, mac, port_idx, site=None):
         """Ask a switch (or gateway) to cut and restore PoE on one port.
 
         Returns (outcome, detail):
@@ -921,7 +973,7 @@ class UniFiSession:
     # configuration, so it is kept together and every method here reads before
     # it writes.
 
-    def get_device_config(self, device_id, site="default"):
+    def get_device_config(self, device_id, site=None):
         """The full stored config document for one device, by its Mongo _id.
 
         This is the document rest/device PUT edits, and it is NOT the same shape
@@ -939,7 +991,7 @@ class UniFiSession:
         except (UniFiLoginRefused, UniFiSignInHeld):
             raise                       # the caller arms or keeps the sign-in wait
         except UniFiNotSent as err:
-            return WriteResult("not sent", f"nothing was sent, because {err}")
+            return WriteResult("not sent", f"nothing was sent, because {err}", err.code)
         except Exception as err:
             return WriteResult("unknown", f"the controller did not answer ({err}), so it may "
                                           f"have taken the change")
@@ -957,7 +1009,7 @@ class UniFiSession:
         return WriteResult("refused", f"the controller refused the change without saying why "
                                       f"(it answered {status})")
 
-    def put_device_config(self, device_id, payload, site="default"):
+    def put_device_config(self, device_id, payload, site=None):
         """PUT a partial config document. Returns a WriteResult (done, refused,
         unknown or not sent).
 
@@ -968,7 +1020,7 @@ class UniFiSession:
         edit the copy in place, and send the entire list back.
         """
         return self._put_result(
-            lambda: f"{self.base}{self._prefix}/s/{site}/rest/device/{device_id}", payload)
+            lambda: f"{self.base}{self._prefix}/s/{self._site(site)}/rest/device/{device_id}", payload)
 
     # -- what min-RSSI actually is on Network 10 (measured 29-08-2026) ----
     #
@@ -1007,7 +1059,7 @@ class UniFiSession:
     # (get_wlans, set_wlan_fields) and get_sites were removed.
 
     def set_radio_min_rssi(self, device_id, radio, value, enabled=True,
-                           site="default", dry_run=False):
+                           site=None, dry_run=False):
         """Set min-RSSI on ONE radio of one AP, preserving every other setting.
 
         `radio` is UniFi's band name: "ng" = 2.4GHz, "na" = 5GHz, "6e" = 6GHz.
@@ -1125,7 +1177,7 @@ class UniFiSession:
     # minutes). The table is taken from stat/device, edited in place and sent
     # back whole, because a list-valued key replaces the stored list.
 
-    def _ap_row(self, device_id, site="default", mac=""):
+    def _ap_row(self, device_id, site=None, mac=""):
         """The AP's stat/device row. v1.8: with its MAC, one device is read
         (short wait); the whole device list is read only when that fails, and
         then with ACTION_READ_SECONDS, not the poll's long wait."""
@@ -1147,7 +1199,7 @@ class UniFiSession:
         return None
 
     def set_radio_tx_power(self, device_id, radio, mode, power=None,
-                           site="default", dry_run=False, mac=""):
+                           site=None, dry_run=False, mac=""):
         """Set the transmit power of ONE radio on one AP. Returns a WriteResult.
 
         `radio` is "ng" (2.4GHz), "na" (5GHz) or "6e" (6GHz). `mode` is one of
@@ -1197,7 +1249,7 @@ class UniFiSession:
         if mode == "custom":
             entry["tx_power"] = power
         result = self._put_result(
-            lambda: f"{self.base}{self._prefix}/s/{site}/upd/device/{device_id}",
+            lambda: f"{self.base}{self._prefix}/s/{self._site(site)}/upd/device/{device_id}",
             {"radio_table": table})
         outcome, message = write_outcome(result)
         if outcome in ("refused", "not sent"):
@@ -1223,6 +1275,90 @@ class UniFiSession:
                                              f"{describe_tx_power(got.get('tx_power_mode'), got.get('tx_power'))}")
         return WriteResult("done", f"changed from {describe_tx_power(was, was_power)} to "
                                    f"{describe_tx_power(mode, power)}")
+
+    # -- one device's LED and enabled setting (v1.10, 16-12-2026) ----------
+    #
+    # Both are single fields on the device's stored settings, so a partial
+    # body is safe (unlike radio_table, a list the controller replaces whole).
+    # Sent through upd/device/<_id>, the route that stores transmit power on
+    # Network 10 and 11 (rest/device answers api.err.NotFound there, measured
+    # 29-08-2026); a controller that has no upd route (answers NotFound) is
+    # asked on rest/device instead, which is what durosity's and kw123's
+    # plugins use. A refusal has not acted, so trying the other route is not a
+    # resend. The answer is read back from the device's own row. Built from
+    # the documents and those plugins' code; not yet proven on a controller.
+
+    LED_MODES = ("on", "off", "default")
+
+    @staticmethod
+    def _not_found(result):
+        return (getattr(result, "outcome", "") == "refused"
+                and (getattr(result, "code", "") == "api.err.NotFound"
+                     or "answered 404" in getattr(result, "message", "")))
+
+    def _set_device_setting(self, device_id, mac, field, value, describe, site=None):
+        """Set one field on one device and read it back. Returns a WriteResult."""
+        if not device_id:
+            return WriteResult("not sent", "the controller gave no id for this device, so "
+                                           "nothing was sent")
+        row = self._ap_row(device_id, site, mac)
+        if row is None:
+            return WriteResult("not sent", "the controller does not list this device, so "
+                                           "nothing was sent")
+        was = row.get(field)
+        if describe(was) == describe(value):
+            return WriteResult("unchanged", f"already {describe(value)}, nothing sent")
+        body = {field: value}
+        result = self._put_result(
+            lambda: f"{self.base}{self._prefix}/s/{self._site(site)}/upd/device/{device_id}", body)
+        if self._not_found(result):
+            result = self._put_result(
+                lambda: f"{self.base}{self._prefix}/s/{self._site(site)}/rest/device/{device_id}",
+                body)
+        outcome, message = write_outcome(result)
+        if outcome in ("refused", "not sent"):
+            return WriteResult(outcome, message, getattr(result, "code", ""))
+        lost = outcome == "unknown"
+        try:
+            check = self._ap_row(device_id, site, mac) or {}
+        except UniFiLoginRefused as err:
+            return self._unread(lost, message, "the controller refused the sign-in", err)
+        except Exception as err:
+            return self._unread(lost, message, str(err))
+        if describe(check.get(field)) == describe(value):
+            return WriteResult("done", f"changed from {describe(was)} to {describe(value)}")
+        if lost:
+            return WriteResult("unknown", message)
+        if not check:
+            return WriteResult("unconfirmed", "the controller took the change, but it no longer "
+                                              "lists the device to check")
+        return WriteResult("not stored", f"the controller answered OK but holds "
+                                         f"{describe(check.get(field))}")
+
+    @staticmethod
+    def describe_led(mode):
+        """'on', 'off' or 'the site's setting', for a led_override value."""
+        word = str(mode or "default").strip().lower()
+        return {"on": "on", "off": "off"}.get(word, "the site's setting")
+
+    def set_device_led(self, device_id, mac, mode, site=None):
+        """Set one device's light: "on", "off" or "default" (the site's own
+        LED setting). Returns a WriteResult."""
+        mode = str(mode or "").strip().lower()
+        if mode not in self.LED_MODES:
+            return WriteResult("not sent", f'the light setting "{mode[:20]}" is not on, off or '
+                                           f"default, so nothing was sent")
+        return self._set_device_setting(device_id, mac, "led_override", mode,
+                                        self.describe_led, site)
+
+    @staticmethod
+    def describe_disabled(flag):
+        return "disabled" if flag is True else "enabled"
+
+    def set_device_disabled(self, device_id, mac, disabled, site=None):
+        """Disable (True) or enable (False) one device. Returns a WriteResult."""
+        return self._set_device_setting(device_id, mac, "disabled", bool(disabled),
+                                        self.describe_disabled, site)
 
     def close(self):
         """Close for good: a sign-in under way cannot put a session back."""

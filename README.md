@@ -2,7 +2,7 @@
 
 **See how well your UniFi Wi-Fi is working from Indigo, and which settings are holding it back.**
 
-**Version:** 0.13.1 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later and a UniFi controller
+**Version:** 0.14.0 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later and a UniFi controller
 
 **[Read the full guide](https://highsteads.github.io/UniFiHealth/)** — setting up, what everything means, and what to do when something goes wrong.
 
@@ -26,6 +26,13 @@ This plugin lets [Indigo](https://www.indigodomo.com) keep an eye on a UniFi Wi-
 - **Shows each switch and the ports you choose** — link and speed, PoE power, traffic and errors — with triggers when a port loses its link or gets it back. *Built from the documents, not yet proven.*
 - **Blocks, unblocks or reconnects a Wi-Fi device** from an Indigo action, and shows which devices the controller has blocked. *Built from the documents, not yet proven.*
 - **Signs in with a UniFi OS API key** if you have one, falling back to the username and password when the controller will not take it. *Built from the documents, not yet proven.*
+- **Shows your gateway** on a device of its own: both internet ports and which one is in use, link speed, temperatures, CPU, memory, uptime and firmware, and a cellular backup's carrier and signal when one is fitted. It only reads; it changes nothing. *Built from the documents, not yet proven.*
+- **Triggers that pick their device**, so "an access point restarted" can mean the loft one only, and four new ones: the internet line lost, the internet line back, a firmware update waiting, and a new device joining the network (on one Wi-Fi network if you like). Each runs once when the change happens, never when the plugin starts. *Built from the documents, not yet proven.*
+- **Finds, restarts and quietens switches and access points**: Locate a switch, turn a switch's or access point's light on or off, restart a switch, and disable or enable an access point. It will not restart the router, a switch other switches hang from, or the switch this Mac reaches the controller through, and it will not disable the last access point or the one this Mac uses. *Built from the documents, not yet proven.*
+- **More about each client**: its address, name on the network, when it connected, its Wi-Fi speeds, and for a wired one the switch and port it is on. **Create Devices for All Clients** lists every client without a device first, and makes them only when you ask again. *Built from the documents, not yet proven.*
+- **Shows a device's record in the Event Log**, with passwords and keys taken out and addresses half hidden, so you can send it in and help prove a model the plugin has not met.
+- **A Site setting** on the controller device for a controller with more than one site. *Built from the documents, not yet proven.*
+- **Never change the network**, a setting that turns UniFi Health into a watcher only: every action that would change something is refused, with a line in the Event Log saying so.
 
 ## What it works with
 
@@ -38,6 +45,10 @@ A UniFi OS console is **Proven here**, on a Dream Router 7 running UniFi Network
 The UniFi Switch and UniFi Switch Port devices, Block, Unblock and Reconnect Client, and API-key sign-in (all new in 0.12.0) are **built from the documents, not yet proven**: they follow the controller's documented fields and commands, checked against other projects' recorded payloads, and none has been seen on this house yet. The plugin says so once in the Event Log the first time each is used.
 
 The December 2026 review added a few reads of its own that are also **built from the documents, not yet proven**: reading one device's record just before a command, picking up a fresh security token when the controller sends one, taking an older controller's or a two-step account's refusal of the sign-in as a refusal, telling a console from a plain access point by its device type, and counting the neighbours' networks on each band.
+
+## Running beside durosity's UniFi plugin
+
+UniFi Health runs happily alongside [durosity's UniFi plugin](https://github.com/durosity/Indigo-Unifi), which covers UniFi Protect cameras, Access door readers and Drive as well as the network, and does a fine job of them. If you use both, give each one its own local UniFi account or its own API key, so that one plugin signing in or out never disturbs the other's session, and so the controller's lockout after a few wrong passwords can only ever catch one of them.
 
 ## Installing
 
@@ -55,6 +66,8 @@ The December 2026 review added a few reads of its own that are also **built from
 The [full guide](https://highsteads.github.io/UniFiHealth/) goes through each step, explains every setting, and covers what to do if something does not work.
 
 ## What's new
+
+**v0.14.0** — A **UniFi Gateway** device for each gateway, read only: both internet ports and which is in use, link speed, temperatures, CPU, memory, uptime and firmware, and a cellular backup's details when one is fitted. Every trigger about one device can now be set to one device, and there are four new ones: **The Internet Line Was Lost**, **The Internet Line Came Back**, **A Firmware Update Is Waiting** and **A Client Joined the Network**, each run once per change and never at start-up. New actions **Locate Switch**, **Restart Switch**, **Light On**, **Light Off**, **Disable Access Point** and **Enable Access Point**, with the router, the last access point and the path to this Mac all refused. Clients show their address, network name, connected time, speeds and switch port, and **Create Devices for All Clients** lists before it makes. **Show a Device's Record in the Log** writes a masked record to help prove a new model. A **Site** setting on the controller, and a **Never change the network** setting that refuses every change. Everything new is built from the documents and not yet proven on a real network, and the Event Log says so the first time each part is used.
 
 **v0.13.1** — Three small fixes found when the 0.13.0 work was checked again. A change the controller refuses now leads to a fresh sign-in at most once in five minutes, so a trigger that keeps asking an access point to flash its light cannot sign in over and over and get the account locked out. When the controller does not answer the API key check in time, the plugin signs in with the username and password instead of failing the whole check. A port device now notices when its switch is back, so the next time the switch drops out it gets its full grace time again.
 
@@ -90,7 +103,7 @@ Every version is listed in the [version history](https://highsteads.github.io/Un
 
 ## Acknowledgements
 
-The way the plugin recognises the type of controller, signs in and keeps its session is adapted from [FlyingDiver's Indigo-miniUniFi](https://github.com/FlyingDiver/Indigo-miniUniFi), and the access point commands and support for a wide range of controllers were informed by [kw123's unifi plugin](https://github.com/kw123/unifi). Both are MIT-licensed. The switch and client commands were checked against [aiounifi](https://github.com/Kane610/aiounifi) and Durosity's UniFi project, both MIT-licensed, whose recorded switch row is the basis of the new tests. With thanks to all of them.
+The way the plugin recognises the type of controller, signs in and keeps its session is adapted from [FlyingDiver's Indigo-miniUniFi](https://github.com/FlyingDiver/Indigo-miniUniFi), and the access point commands and support for a wide range of controllers were informed by [kw123's unifi plugin](https://github.com/kw123/unifi). Both are MIT-licensed. The switch and client commands were checked against [aiounifi](https://github.com/Kane610/aiounifi) and Durosity's UniFi project, both MIT-licensed, whose recorded switch row is the basis of the new tests. In 0.14.0 the gateway, access point, switch and client rows in the tests come from aiounifi's recorded fixtures; the cellular backup fields and the way the light and the disabled setting are written follow durosity's UniFi plugin, and the older gateway temperature fields kw123's plugin (both MIT). With thanks to all of them.
 
 ## Authors & licence
 

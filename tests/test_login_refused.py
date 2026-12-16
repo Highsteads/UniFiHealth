@@ -78,7 +78,7 @@ def test_a_refusal_is_reported_at_once_not_after_three_checks(monkeypatch):
     p._poll_cycle()
     assert ctrl.states["status"] == MOD.LOGIN_REFUSED_STATUS
     p._pushover.assert_called_once()
-    assert p._fire_event.call_args_list.count((("controllerUnreachable",),)) == 1
+    assert sum(1 for c in p._fire_event.call_args_list if c.args == ("controllerUnreachable",)) == 1
 
 
 def test_the_event_and_pushover_are_not_repeated_while_it_stays_refused(monkeypatch):
@@ -87,7 +87,7 @@ def test_the_event_and_pushover_are_not_repeated_while_it_stays_refused(monkeypa
     for clock[0] in (1000, 1301, 1902):
         p._poll_cycle()
     assert p._pushover.call_count == 1
-    assert p._fire_event.call_args_list.count((("controllerUnreachable",),)) == 1
+    assert sum(1 for c in p._fire_event.call_args_list if c.args == ("controllerUnreachable",)) == 1
 
 
 def test_an_accepted_sign_in_clears_the_wait(monkeypatch):
