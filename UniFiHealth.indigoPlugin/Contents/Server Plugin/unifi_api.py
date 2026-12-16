@@ -5,10 +5,24 @@
 #              UniFiHealth plugin. Handles UniFi OS (UDM/UDR) and legacy
 #              controllers. Read endpoints for health/diagnostics; cmd/devmgr
 #              for AP restart / PoE power-cycle / locate.
-# Author:      CliveS & Claude Opus 4.8; Claude Opus 5.5 (1.2-1.4, 1.6); Claude Fable 5.2 (1.5); Claude Sonnet 5.5 (1.7)
-# Date:        10-12-2026
-# Version:     1.7
+# Author:      CliveS & Claude Opus 4.8; Claude Opus 5.5 (1.2-1.4, 1.6, 1.8); Claude Fable 5.2 (1.5); Claude Sonnet 5.5 (1.7)
+# Date:        16-12-2026
+# Version:     1.8
 #
+# v1.8 (16-12-2026, deep review): every write (command, station_command, the
+#   two radio settings) returns a WriteResult: done, refused, unknown (sent,
+#   answer lost: it may have acted, never resend), not sent, and for settings
+#   unconfirmed (taken, read-back failed) or not stored. A lost PUT is read
+#   back. A 403 on a write signs in again once (fresh CSRF token); the newest
+#   CSRF token is kept from every reply. A read must be a 200 object with rc
+#   ok and a data list (UniFiHTTPError otherwise). The port is kept for UniFi
+#   OS (UniFi OS Server, forwarded ports); host, port and Verify SSL are
+#   cleaned and checked once. detect() reads a redirect as legacy, 429 as a
+#   refusal and anything else as "ask again". A legacy 400 (api.err.Invalid)
+#   and UniFi OS 499 (two-step) are refused sign-ins. With the API key alone,
+#   a 403 on one read fails that read and keeps the key. Action reads wait
+#   ACTION_READ_SECONDS. get_sites, get_wlans and set_wlan_fields removed (no
+#   caller). Plain-word errors; ASCII only.
 # v1.7 (10-12-2026): api_key -- an optional UniFi OS API key (the X-API-KEY
 #   header). A session with a key first asks the controller's own site list with
 #   it; if that answers 200 the key is the sign-in and no password is sent. A
@@ -59,11 +73,6 @@
 # v1.1: added get_rogue_aps (stat/rogueap, RF-neighbour analysis) and
 #       get_sysinfo (stat/sysinfo, controller version).
 #
-# Credits: the controller-type detection, dual-URL templates and cookie/CSRF
-# handling are adapted from FlyingDiver's MIT-licensed Indigo-miniUniFi
-# (https://github.com/FlyingDiver/Indigo-miniUniFi), and informed by kw123's
-# MIT-licensed unifi plugin (Protect / Cloud Key handling). Endpoints validated
-# against a UniFi OS 4 / Network 9 UDR on 30-May-2026.
 
 import threading
 import time
@@ -78,6 +87,17 @@ TX_POWER_MIN_DBM = 1
 TX_POWER_MAX_DBM = 30
 RADIO_NAMES      = {"ng": "2.4 GHz", "na": "5 GHz", "6e": "6 GHz"}
 
+# v1.8: the range a minimum RSSI may take, checked by the preview, the apply
+# menu item and this module alike.
+MIN_RSSI_LOWEST  = -94
+MIN_RSSI_HIGHEST = -60
+
+# v1.8: how long a read made for an action (not the poll) may wait for its
+# answer. The poll waits up to its read_timeout (45 s on the house's UDR7), but
+# an action runs on the plugin's one callback thread, where every other action
+# and dialog waits behind it.
+ACTION_READ_SECONDS = 10.0
+
 
 def describe_tx_power(mode, power=None):
     """'High', 'Auto', 'custom 12 dBm' -- for log lines, never a raw token."""
@@ -91,15 +111,33 @@ class UniFiError(Exception):
     pass
 
 
+class UniFiHTTPError(UniFiError):
+    """The controller answered, and the answer was not a usable one (v1.8):
+    an error status, a body that says rc "error", or one with no data list.
+    status is the HTTP status and code the controller's own refusal code
+    (meta.msg), '' when it gave none."""
+
+    def __init__(self, message, status=0, code=""):
+        self.status = int(status or 0)
+        self.code = str(code or "")
+        super().__init__(message)
+
+
 LOGIN_REFUSED_CODES = (401, 403, 429)
+
+# v1.8: UniFi OS answers 499 to the sign-in of an account that needs a second
+# step (a code sent to the owner's phone or email), which a plugin cannot give.
+LOGIN_TWO_STEP_CODE = 499
 
 
 class UniFiLoginRefused(UniFiError):
     """The controller answered the sign-in and said no (v0.9.2).
 
-    401 / 403 mean the username or password is wrong; 429 means the controller
-    is refusing every sign-in for this account after too many wrong ones. Either
-    way, asking again a minute later cannot help and keeps the lockout alive.
+    401 / 403 mean the username or password is wrong (and so does a legacy
+    controller's 400, api.err.Invalid); 429 means the controller is refusing
+    every sign-in for this account after too many wrong ones; 499 means the
+    account needs two-step verification. Asking again a minute later cannot
+    help, and a wrong password keeps a lockout alive.
     """
 
     def __init__(self, status, api_key=False):
@@ -110,15 +148,26 @@ class UniFiLoginRefused(UniFiError):
 
 def describe_login_refusal(status, api_key=False):
     """Plain words for a refused sign-in, without a full stop."""
-    if api_key and int(status) in (401, 403):
-        return (f"the controller did not accept the API key (it answered {int(status)}), "
+    status = int(status)
+    if api_key and status == 429:
+        return ("the controller is limiting requests made with the API key for now "
+                "(it answered 429), so the plugin waits before asking again")
+    if api_key and status in (401, 403):
+        return (f"the controller did not accept the API key (it answered {status}), "
                 f"so the key is wrong or has been deleted, or the controller does not "
                 f"take API keys for these requests")
-    if int(status) == 429:
+    if api_key:
+        return (f"the controller did not accept the API key (it answered {status}), "
+                f"and there is no username and password to sign in with instead")
+    if status == 429:
         return ("the controller is refusing sign-ins for now, because of too many "
                 "wrong ones (it answered 429)")
+    if status == LOGIN_TWO_STEP_CODE:
+        return ("the controller wants a second sign-in step (two-step verification) for "
+                "this account, which the plugin cannot give, so use a local account "
+                "without it, or an API key (it answered 499)")
     return (f"the controller refused the sign-in, so the username or password is "
-            f"wrong (it answered {int(status)})")
+            f"wrong (it answered {status})")
 
 
 class UniFiSignInHeld(UniFiError):
@@ -134,6 +183,105 @@ class UniFiNotSent(UniFiError):
     pass
 
 
+# v1.8: what a write came to. Each write returns a WriteResult, which still
+# unpacks as (ok, message) for older callers, and carries .outcome:
+#   "done"         -- the controller took it (for a setting, and it reads back)
+#   "unchanged"    -- it was already so; nothing was sent
+#   "would change" -- a dry run; nothing was sent
+#   "not sent"     -- nothing reached the controller, so it cannot have acted
+#   "refused"      -- the controller answered no; .code is its own code
+#   "unknown"      -- sent, but the answer was lost or was a 5xx: it may have
+#                     acted, so it must never be sent again blind
+#   "unconfirmed"  -- the controller took a setting, and reading it back failed
+#   "not stored"   -- the controller took a setting and holds something else
+WRITE_OK_OUTCOMES = ("done", "unchanged", "would change")
+
+
+class WriteResult(tuple):
+    """(ok, message) with the outcome, the controller's code and, when a
+    sign-in was refused after the write was taken, that refusal."""
+
+    def __new__(cls, outcome, message="", code="", refusal=None):
+        self = super().__new__(cls, (outcome in WRITE_OK_OUTCOMES, str(message)))
+        self.outcome = outcome
+        self.message = str(message)
+        self.code = str(code or "")
+        self.refusal = refusal
+        return self
+
+
+def write_outcome(result):
+    """(outcome, message) for a WriteResult or a plain (ok, message) pair."""
+    outcome = getattr(result, "outcome", None)
+    try:
+        ok, message = result
+    except (TypeError, ValueError):
+        return "unknown", str(result)
+    message = str(message)
+    if outcome:
+        return outcome, message
+    if ok and "nothing sent" in message:
+        return "unchanged", message
+    if ok and message.startswith("would"):
+        return "would change", message
+    return ("done" if ok else "refused"), message
+
+
+def clean_host(host):
+    """The controller's host as typed, without a scheme, path or spaces
+    (v1.8): 'https://192.168.1.1/' gives '192.168.1.1'."""
+    text = str(host or "").strip()
+    low = text.lower()
+    for scheme in ("https://", "http://"):
+        if low.startswith(scheme):
+            text = text[len(scheme):]
+            break
+    return text.split("/", 1)[0].strip()
+
+
+PORT_WORDS = ("the controller's Port setting must be a whole number from 1 to 65535, "
+              "or blank for 443")
+
+
+def clean_port(port):
+    """The port as a whole number from 1 to 65535; blank gives 443 (v1.8).
+    Anything else raises UniFiError in plain words."""
+    if port is None or isinstance(port, bool):
+        if port is None:
+            return 443
+        raise UniFiError(PORT_WORDS)
+    text = str(port).strip()
+    if not text:
+        return 443
+    try:
+        number = int(text)
+    except ValueError:
+        raise UniFiError(f'{PORT_WORDS} (it is "{text[:20]}")') from None
+    if not 1 <= number <= 65535:
+        raise UniFiError(f"{PORT_WORDS} (it is {number})")
+    return number
+
+
+def as_verify(value):
+    """Verify SSL as a real bool (v1.8). requests reads a string as the path
+    of a certificate bundle, so "false" must never reach it."""
+    if isinstance(value, bool):
+        return value
+    return str(value or "").strip().lower() in ("true", "yes", "on", "1")
+
+
+def _read_words(path):
+    """What a read path asks for, as a person would say it."""
+    words = {"stat/device": "its device list", "stat/sta": "its client list",
+             "stat/health": "its health summary", "rest/user": "its records of known clients",
+             "stat/sysinfo": "its version", "stat/rogueap": "the nearby Wi-Fi networks"}
+    if path in words:
+        return words[path]
+    if path.startswith("rest/device/"):
+        return "an access point's stored settings"
+    return f"the {path} list"
+
+
 class UniFiSession:
     """One controller connection: detects the controller type, logs in, holds
     the session cookie + CSRF token, and exposes the read endpoints we need
@@ -141,11 +289,15 @@ class UniFiSession:
 
     def __init__(self, host, username, password, port=443, verify=False,
                  timeout=8.0, logger=None, read_timeout=None, api_key=""):
-        self.host     = host
+        # v1.8: the host and port are cleaned and checked here, once, so a
+        # typing slip reads as plain words instead of a Python error.
+        self.host     = clean_host(host)
+        if not self.host:
+            raise UniFiError("no controller address is set")
         self.username = username
         self.password = password
-        self.port     = int(port) if port else 443
-        self.verify   = verify
+        self.port     = clean_port(port)
+        self.verify   = as_verify(verify)
         self.timeout  = float(timeout)
         # v1.4: how long a read (GET) waits for the answer once connected.
         # Connecting, signing in and every write still use timeout.
@@ -186,19 +338,40 @@ class UniFiSession:
         if self.logger:
             getattr(self.logger, level, self.logger.debug)(f"[unifi_api] {message}")
 
-    # ── controller-type detection ──────────────────────────────────────────
+    @property
+    def _root(self):
+        """https://host, with the port unless it is 443 (v1.8: a UniFi OS
+        console reached on another port, such as UniFi OS Server on 11443 or
+        a forwarded port, keeps it; it used to be dropped)."""
+        return f"https://{self.host}" if self.port == 443 else f"https://{self.host}:{self.port}"
+
+    # -- controller-type detection ----------------------------------------
     def detect(self):
-        """HEAD the root: 200 => UniFi OS (UDM/UDR), 302 => legacy controller."""
-        url = f"https://{self.host}:{self.port}"
+        """HEAD the root: 200 => UniFi OS (UDM/UDR), a redirect => legacy.
+
+        v1.8: anything else (a console still starting, a proxy error) says
+        neither, so it raises and unifi_os stays unknown, to be asked again at
+        the next check; a 429 is a refusal, so the caller waits."""
+        url = self._root
         try:
             r = requests.head(url, verify=self.verify, timeout=self.timeout, allow_redirects=False)
         except Exception as err:
-            raise UniFiError(f"controller unreachable at {url}: {err}")
-        self.unifi_os = (r.status_code == 200)
-        self._log(f"detected {'UniFi OS' if self.unifi_os else 'legacy'} controller (HEAD {r.status_code})")
+            raise UniFiError(f"the controller could not be reached at {url} ({err})")
+        status = r.status_code
+        if status == 200:
+            self.unifi_os = True
+        elif 300 <= status < 400:
+            self.unifi_os = False
+        elif status == 429:
+            raise UniFiLoginRefused(429)
+        else:
+            raise UniFiError(f"the controller at {url} answered its first check with {status}, "
+                             f"which does not say what kind of controller it is, so the "
+                             f"plugin asks again at the next check")
+        self._log(f"detected {'UniFi OS' if self.unifi_os else 'legacy'} controller (HEAD {status})")
         return self.unifi_os
 
-    # ── URL helpers ────────────────────────────────────────────────────────
+    # -- URL helpers --------------------------------------------------------
     @property
     def _prefix(self):
         return "/proxy/network/api" if self.unifi_os else "/api"
@@ -209,7 +382,29 @@ class UniFiSession:
     def _api(self, path, site="default"):
         return f"{self.base}{self._prefix}/s/{site}/{path}"
 
-    # ── login ──────────────────────────────────────────────────────────────
+    @staticmethod
+    def _take_csrf(http, response):
+        """Keep the newest CSRF token the controller hands out (v1.8). UniFi
+        OS can send a fresh one with any reply (X-Updated-CSRF-Token); the
+        sign-in's was the only one ever kept, so a token the console replaced
+        left every later write refused."""
+        headers = getattr(response, "headers", None)
+        if not headers or not hasattr(headers, "get"):
+            return
+        token = None
+        for name in ("x-updated-csrf-token", "X-Updated-CSRF-Token",
+                     "x-csrf-token", "X-CSRF-Token"):
+            value = headers.get(name)
+            if isinstance(value, str) and value.strip():
+                token = value.strip()
+                break
+        if token is not None:
+            try:
+                http.headers["X-CSRF-Token"] = token
+            except Exception:
+                pass
+
+    # -- login --------------------------------------------------------------
     def login(self, replacing=None):
         """Every sign-in in this module comes through here, one at a time.
 
@@ -260,8 +455,10 @@ class UniFiSession:
     def _sign_in_with_key(self):
         """Try the API key on the controller's own site list. True when the
         controller takes it. False when it answers 401 or 403 (the key cannot
-        be used for these paths: self._key_status says which). A 429 raises
-        UniFiLoginRefused, and any other answer UniFiError."""
+        be used for these paths: self._key_status says which), and, v1.8, any
+        other answer but 429 when a username and password are set, so they are
+        used instead. A 429 raises UniFiLoginRefused, and any other answer
+        UniFiError when there is nothing else to sign in with."""
         if not self.unifi_os:
             self.key_ok = False
             self._key_status = 0
@@ -270,10 +467,12 @@ class UniFiSession:
         http.verify = self.verify
         http.headers.update({"Accept": "application/json", "X-API-KEY": self.api_key})
         try:
-            r = http.get(f"{self.base}{self._prefix}/self/sites", timeout=self._read_timeouts())
+            # v1.8: one check, so the connect limit, not the poll's long read
+            r = http.get(f"{self.base}{self._prefix}/self/sites", timeout=self.timeout)
         except Exception as err:
             http.close()
-            raise UniFiError(f"API key check connection error: {err}")
+            raise UniFiError(f"the API key could not be checked, because the controller did "
+                             f"not answer ({err})")
         if r.status_code == 200:
             self._install_session(http)
             self.key_ok = True
@@ -283,17 +482,18 @@ class UniFiSession:
         http.close()
         if r.status_code == 429:
             raise UniFiLoginRefused(429, api_key=True)
-        if r.status_code in (401, 403):
+        if r.status_code in (401, 403) or (self.username and self.password):
             self.key_ok = False
             self._key_status = r.status_code
             return False
-        raise UniFiError(f"API key check failed: HTTP {r.status_code}")
+        raise UniFiError(f"the controller answered {r.status_code} when the API key was checked, "
+                         f"so the plugin could not sign in")
 
     def _sign_in(self):
         if self.unifi_os is None:
             self.detect()
-        # UniFi OS always serves on 443 via its proxy; legacy uses the given port.
-        self.base = f"https://{self.host}" if self.unifi_os else f"https://{self.host}:{self.port}"
+        # v1.8: the port is kept for both kinds (it was dropped for UniFi OS).
+        self.base = self._root
         # v1.7: an API key goes first. When the controller will not take it for
         # these paths the username and password are used, if there are any.
         if self.api_key and self.key_ok is not False:
@@ -320,11 +520,18 @@ class UniFiSession:
         try:
             r = http.post(self._login_url(), json=body, headers=headers, timeout=self.timeout)
         except Exception as err:
-            raise UniFiError(f"login connection error: {err}")
-        if r.status_code in LOGIN_REFUSED_CODES:
-            raise UniFiLoginRefused(r.status_code)
-        if r.status_code != 200:
-            raise UniFiError(f"login failed: HTTP {r.status_code}")
+            raise UniFiError(f"the controller did not answer the sign-in ({err})")
+        status = r.status_code
+        if status in LOGIN_REFUSED_CODES or status == LOGIN_TWO_STEP_CODE:
+            raise UniFiLoginRefused(status)
+        if status == 400:
+            # v1.8: a legacy controller answers a wrong password with 400 and
+            # api.err.Invalid; it is a refusal, not an error to retry each check.
+            code = str(self._meta(r).get("msg") or "")
+            if code == "api.err.Invalid" or not self.unifi_os:
+                raise UniFiLoginRefused(400)
+        if status != 200:
+            raise UniFiError(f"the controller answered {status} to the sign-in")
         csrf = r.headers.get("x-csrf-token") or r.headers.get("X-CSRF-Token")
         if csrf:
             http.headers["X-CSRF-Token"] = csrf
@@ -355,8 +562,8 @@ class UniFiSession:
         self._key_status = int(status)
         self.auth_used = ""
         self._log(f"the controller took the API key at sign-in but refused it on a later "
-                  f"request (HTTP {int(status)}), so the plugin stops using the key and signs "
-                  f"in with the username and password instead", "warning")
+                  f"request (it answered {int(status)}), so the plugin stops using the key and "
+                  f"signs in with the username and password instead", "warning")
 
     def _http_after_401(self, used, status=401):
         """A session to send again with, after `used` answered 401 (or, for a
@@ -368,40 +575,70 @@ class UniFiSession:
             raise UniFiError("the connection to the controller was closed")
         return http
 
-    def _read_timeouts(self):
+    def _key_403_falls_back(self):
+        """v1.8: a 403 to a request made with the API key drops the key only
+        when there is a username and password to use instead. With the key
+        alone, the one request fails and the key is kept: the controller took
+        it for its site list, so one path it will not open is not a refused
+        sign-in, and treating it as one put a key-only controller on hold."""
+        return self.auth_used == "API key" and bool(self.username and self.password)
+
+    def _read_timeouts(self, read_timeout=None):
         """(connect, read) for a GET: connecting gives up as before, the answer
         may take read_timeout (requests takes the pair as two limits)."""
-        return (self.timeout, self.read_timeout)
+        return (self.timeout, float(read_timeout) if read_timeout else self.read_timeout)
 
-    # ── raw GET (re-login once on 401) ─────────────────────────────────────
-    def _get(self, path, site="default"):
+    # -- raw GET (re-login once on 401) -----------------------------------
+    def _get(self, path, site="default", read_timeout=None):
+        """The data list of one read. v1.8: only a 200 whose body is an object,
+        whose meta.rc (when given) is "ok" and whose data is a list counts; any
+        other answer raises UniFiHTTPError, so an error the controller sends
+        with a 200 can never read as an empty list (which, three checks running,
+        used to delete every access point and switch device)."""
         http = self._http()
         url = self._api(path, site)
-        r = http.get(url, timeout=self._read_timeouts())
-        if r.status_code == 401 or (r.status_code == 403 and self.auth_used == "API key"):
-            self._log(f"session refused ({r.status_code}) — re-login")
-            r = self._http_after_401(http, r.status_code).get(url, timeout=self._read_timeouts())
+        timeouts = self._read_timeouts(read_timeout)
+        r = http.get(url, timeout=timeouts)
+        self._take_csrf(http, r)
+        if r.status_code == 401 or (r.status_code == 403 and self._key_403_falls_back()):
+            self._log(f"session refused ({r.status_code}), signing in again")
+            http = self._http_after_401(http, r.status_code)
+            r = http.get(url, timeout=timeouts)
+            self._take_csrf(http, r)
+        what = _read_words(path)
+        if r.status_code == 403 and self.auth_used == "API key":
+            raise UniFiHTTPError(f"the controller would not let the API key read {what} "
+                                 f"(it answered 403)", 403)
         if r.status_code != 200:
-            raise UniFiError(f"GET {path} -> HTTP {r.status_code}")
-        return r.json().get("data", [])
+            raise UniFiHTTPError(f"the controller answered {r.status_code} when asked for {what}",
+                                 r.status_code, str(self._meta(r).get("msg") or ""))
+        try:
+            body = r.json()
+        except Exception:
+            raise UniFiHTTPError(f"the controller's answer about {what} could not be read", 200) from None
+        if not isinstance(body, dict):
+            raise UniFiHTTPError(f"the controller's answer about {what} was not in the usual form", 200)
+        meta = body.get("meta")
+        if isinstance(meta, dict) and meta.get("rc") not in (None, "ok"):
+            code = str(meta.get("msg") or "")
+            raise UniFiHTTPError(f"the controller said it could not give {what}"
+                                 + (f' ("{code}")' if code else ""), 200, code)
+        data = body.get("data")
+        if not isinstance(data, list):
+            raise UniFiHTTPError(f"the controller's answer about {what} held no list", 200)
+        return data
 
-    # ── read endpoints ─────────────────────────────────────────────────────
-    def get_sites(self):
-        r = self._http().get(f"{self.base}{self._prefix}/self/sites", timeout=self._read_timeouts())
-        if r.status_code != 200:
-            raise UniFiError(f"get_sites -> HTTP {r.status_code}")
-        return r.json().get("data", [])
-
+    # -- read endpoints -----------------------------------------------------
     def get_devices(self, site="default"):
-        """stat/device — APs, switches, gateway, with radio_table (+ _stats)."""
+        """stat/device: APs, switches, gateway, with radio_table (+ _stats)."""
         return self._get("stat/device", site)
 
     def get_clients(self, site="default"):
-        """stat/sta — connected clients with signal / satisfaction / ap_mac."""
+        """stat/sta: connected clients with signal / satisfaction / ap_mac."""
         return self._get("stat/sta", site)
 
     def get_health(self, site="default"):
-        """stat/health — per-subsystem (wlan / wan / www / lan) status, incl.
+        """stat/health: per-subsystem (wlan / wan / www / lan) status, incl.
         the controller's periodic ISP speedtest result and internet latency."""
         return self._get("stat/health", site)
 
@@ -422,7 +659,7 @@ class UniFiSession:
         url = f"{self.base}/proxy/network/v2/api/site/{site}/speedtest"
         r = http.get(url, timeout=self._read_timeouts())
         if r.status_code == 401:
-            self._log("session expired (401) — re-login")
+            self._log("session expired (401), signing in again")
             r = self._http_after_401(http).get(url, timeout=self._read_timeouts())
         if r.status_code != 200:
             return []
@@ -450,7 +687,8 @@ class UniFiSession:
         wait = min(self.timeout, float(timeout))
         r = http.get(self._api(f"stat/device/{mac}", site), timeout=(wait, float(timeout)))
         if r.status_code != 200:
-            raise UniFiError(f"GET stat/device/<mac> -> HTTP {r.status_code}")
+            raise UniFiHTTPError(f"the controller answered {r.status_code} when asked for one "
+                                 f"device's row", r.status_code)
         try:
             rows = r.json().get("data", [])
         except Exception:
@@ -461,30 +699,35 @@ class UniFiSession:
         return None
 
     def get_rogue_aps(self, site="default"):
-        """stat/rogueap — neighbouring / rogue BSSIDs the APs can hear. Powers
+        """stat/rogueap: neighbouring / rogue BSSIDs the APs can hear. Powers
         the RF-neighbourhood (co-channel congestion) analysis."""
         return self._get("stat/rogueap", site)
 
     def get_sysinfo(self, site="default"):
-        """stat/sysinfo — one row of controller/console build info. Returns the
+        """stat/sysinfo: one row of controller/console build info. Returns the
         single row (or {}); the caller wants version, not a list."""
         rows = self._get("stat/sysinfo", site)
-        return rows[0] if rows else {}
+        return rows[0] if rows and isinstance(rows[0], dict) else {}
 
-    # ── commands (cmd/devmgr) — restart / power-cycle / locate ─────────────
-    def _post_command(self, body, site="default", sign_in=True, endpoint="devmgr"):
-        """POST one cmd/devmgr body. Returns the response; signs in again once
-        on a 401 (a 401 means the command was not acted on, so it is safe to
-        send again). Connection errors are left to the caller.
+    # -- writes: commands (cmd/devmgr, cmd/stamgr) and settings (PUT) -------
+    def _write(self, method, url, body, sign_in=True, retry_403=True):
+        """Send one write and return the response.
+
+        A 401 (and, v1.8, a 403 when retry_403) means the controller did not
+        act on it, so it is sent again once after a fresh sign-in (which also
+        brings a fresh CSRF token); a failed sign-in means nothing went, and
+        raises UniFiNotSent. Nothing else is ever resent. An exception from the
+        send itself is left to the caller: the request may have reached the
+        controller.
 
         sign_in=False: a session someone else has closed is not signed in
         again; UniFiNotSent is raised instead and nothing is sent.
 
-        endpoint: the cmd/ endpoint, devmgr (devices) or stamgr (clients)."""
+        v1.8: the URL is built after the session is in hand, because the sign-in
+        is what sets base and the path prefix."""
         http = self.session             # read once: another thread may close it
         if http is None and not sign_in:
             raise UniFiNotSent("the connection to the controller had been closed")
-        url = f"{self.base}{self._prefix}/s/{site}/cmd/{endpoint}"
         try:
             if http is None:
                 http = self._http()
@@ -492,19 +735,34 @@ class UniFiSession:
             raise
         except Exception as err:        # nothing is sent until a sign-in works
             raise UniFiNotSent(f"the sign-in before sending failed ({err})")
-        r = http.post(url, json=body, timeout=self.timeout)
-        if r.status_code == 401:
-            # A 401 means the command was not acted on, so it may go again,
-            # but only if the sign-in works: a failed one means nothing went.
-            self._log("session expired (401) on a command — re-login")
+        full = url() if callable(url) else url
+        r = getattr(http, method)(full, json=body, timeout=self.timeout)
+        self._take_csrf(http, r)
+        status = r.status_code
+        again = status == 401
+        if status == 403 and retry_403:
+            # a key-only session has nothing else to sign in with: its 403 is
+            # the controller's answer, never a reason to sign in again
+            again = self.auth_used != "API key" or self._key_403_falls_back()
+        if again:
+            self._log(f"the controller refused a change ({status}), so the plugin signs in "
+                      f"again once and resends it")
             try:
-                http = self._http_after_401(http)
+                http = self._http_after_401(http, status)
             except (UniFiLoginRefused, UniFiSignInHeld):
                 raise
             except Exception as err:
-                raise UniFiNotSent(f"the sign-in after a 401 failed ({err})")
-            r = http.post(url, json=body, timeout=self.timeout)
+                raise UniFiNotSent(f"the sign-in after a {status} failed ({err})")
+            full = url() if callable(url) else url
+            r = getattr(http, method)(full, json=body, timeout=self.timeout)
+            self._take_csrf(http, r)
         return r
+
+    def _post_command(self, body, site="default", sign_in=True, endpoint="devmgr", retry_403=True):
+        """POST one cmd/<endpoint> body (devmgr for devices, stamgr for
+        clients) and return the response. See _write."""
+        return self._write("post", lambda: f"{self.base}{self._prefix}/s/{site}/cmd/{endpoint}",
+                           body, sign_in=sign_in, retry_403=retry_403)
 
     @staticmethod
     def _meta(response):
@@ -516,57 +774,65 @@ class UniFiSession:
         meta = body.get("meta") if isinstance(body, dict) else None
         return meta if isinstance(meta, dict) else {}
 
-    def command(self, mac, cmd, site="default", **extra):
-        """Issue a devmgr command. Returns (ok: bool, message: str). Uses the
-        CSRF token captured at login. cmd/devmgr is a command endpoint (distinct
-        from the config-REST endpoint that 404s on some firmware).
-
-        v1.6: a refusal keeps the controller's own code (meta.msg), so the
-        caller can say why, and a 200 whose rc is not "ok" is a refusal too."""
-        body = {"cmd": cmd, "mac": mac}
-        body.update(extra)
+    def _command_result(self, send):
+        """Run send() (which returns a response) and sort what came of it."""
         try:
-            r = self._post_command(body, site)
+            r = send()
         except UniFiLoginRefused:
             raise
+        except UniFiSignInHeld:
+            return WriteResult("not sent", "nothing was sent, because sign-ins are on hold "
+                                           "after the controller refused one")
+        except UniFiNotSent as err:
+            return WriteResult("not sent", f"nothing was sent, because {err}")
         except Exception as err:
-            return False, f"command connection error: {err}"
+            return WriteResult("unknown", f"the controller did not answer ({err}), so it may "
+                                          f"have acted")
+        status = r.status_code
+        if status >= 500:
+            return WriteResult("unknown", f"the controller answered {status}, which does not say "
+                                          f"whether it acted, so it may have")
         meta = self._meta(r)
-        if r.status_code != 200 or meta.get("rc", "ok") != "ok":
-            code = str(meta.get("msg") or "").strip()
-            return False, (f"command '{cmd}' -> HTTP {r.status_code}"
-                           + (f" {code}" if code else ""))
-        return True, "ok"
+        if status == 200 and meta.get("rc") == "ok":
+            return WriteResult("done", "ok")
+        if status == 200 and not meta:
+            return WriteResult("unknown", "the controller's answer could not be read, so it "
+                                          "may have acted")
+        code = str(meta.get("msg") or "").strip()
+        if code:
+            return WriteResult("refused", f'the controller refused it with "{code}" '
+                                          f"(it answered {status})", code)
+        return WriteResult("refused", f"the controller refused it without saying why "
+                                      f"(it answered {status})")
+
+    def command(self, mac, cmd, site="default", **extra):
+        """Issue a devmgr command (restart, set-locate, unset-locate). Returns a
+        WriteResult: done, refused (with the controller's code), unknown (no
+        answer, or a 5xx: it may have acted) or not sent. A refused sign-in
+        raises UniFiLoginRefused."""
+        body = {"cmd": cmd, "mac": mac}
+        body.update(extra)
+        return self._command_result(lambda: self._post_command(body, site))
 
     STATION_COMMANDS = ("block-sta", "unblock-sta", "kick-sta")
 
     def station_command(self, mac, cmd, site="default"):
         """Block, unblock or reconnect one client: POST cmd/stamgr (v1.7).
-        Returns (ok, message), like command(). `cmd` is one of
-        STATION_COMMANDS and `mac` is lower-cased. A refusal keeps the
-        controller's own code. kick-sta is answered ok whether or not the
-        client was on Wi-Fi, so the caller decides what ok proves."""
+        Returns a WriteResult, like command(). `cmd` is one of
+        STATION_COMMANDS and `mac` is lower-cased. kick-sta is answered ok
+        whether or not the client was on Wi-Fi, so the caller decides what ok
+        proves."""
         if cmd not in self.STATION_COMMANDS:
-            return False, f"'{cmd}' is not a client command"
+            return WriteResult("not sent", f"'{cmd}' is not a client command, so nothing was sent")
         body = {"cmd": cmd, "mac": str(mac or "").strip().lower()}
-        try:
-            r = self._post_command(body, site, endpoint="stamgr")
-        except UniFiLoginRefused:
-            raise
-        except Exception as err:
-            return False, f"command connection error: {err}"
-        meta = self._meta(r)
-        if r.status_code != 200 or meta.get("rc", "ok") != "ok":
-            code = str(meta.get("msg") or "").strip()
-            return False, (f"command '{cmd}' -> HTTP {r.status_code}"
-                           + (f" {code}" if code else ""))
-        return True, "ok"
+        return self._command_result(lambda: self._post_command(body, site, endpoint="stamgr"))
 
-    def get_known_clients(self, site="default"):
+    def get_known_clients(self, site="default", read_timeout=None):
         """rest/user: a record for every client the controller has seen, with
         its blocked flag (v1.7). A blocked client is not connected, so it is
-        in no stat/sta answer. Can be long on a busy network."""
-        return self._get("rest/user", site)
+        in no stat/sta answer. Can be long on a busy network; an action passes
+        a short read_timeout (v1.8)."""
+        return self._get("rest/user", site, read_timeout=read_timeout)
 
     def power_cycle_port(self, mac, port_idx, site="default"):
         """Ask a switch (or gateway) to cut and restore PoE on one port.
@@ -587,7 +853,7 @@ class UniFiSession:
         """
         body = {"cmd": "power-cycle", "mac": mac, "port_idx": int(port_idx)}
         try:
-            r = self._post_command(body, site, sign_in=False)
+            r = self._post_command(body, site, sign_in=False, retry_403=False)
         except UniFiLoginRefused:
             raise
         except UniFiSignInHeld:
@@ -607,67 +873,78 @@ class UniFiSession:
         code = str(meta.get("msg") or "").strip()
         return "refused", code or f"HTTP {r.status_code}"
 
-    # ── config WRITE (rest/device) ─────────────────────────────────────────
-    # Added 29-08-2026. Everything above this line is read-only; everything
-    # below can change the controller's stored configuration, so it is kept
-    # together and every method here reads before it writes.
+    # -- config WRITE (rest/device) -----------------------------------------
+    # Added 29-08-2026. Everything above this line is read-only apart from the
+    # commands; everything below can change the controller's stored
+    # configuration, so it is kept together and every method here reads before
+    # it writes.
 
     def get_device_config(self, device_id, site="default"):
         """The full stored config document for one device, by its Mongo _id.
 
         This is the document rest/device PUT edits, and it is NOT the same shape
-        as the stat/device row get_devices() returns — that one is stats plus
+        as the stat/device row get_devices() returns: that one is stats plus
         config merged. Always start an edit from this.
         """
-        rows = self._get(f"rest/device/{device_id}", site)
-        return rows[0] if rows else {}
+        rows = self._get(f"rest/device/{device_id}", site, read_timeout=ACTION_READ_SECONDS)
+        return rows[0] if rows and isinstance(rows[0], dict) else {}
+
+    def _put_result(self, url, payload):
+        """PUT a body and sort what came of it (v1.8): done (a 200, nothing
+        more: the caller reads back), refused, unknown or not sent."""
+        try:
+            r = self._write("put", url, payload)
+        except (UniFiLoginRefused, UniFiSignInHeld):
+            raise                       # the caller arms or keeps the sign-in wait
+        except UniFiNotSent as err:
+            return WriteResult("not sent", f"nothing was sent, because {err}")
+        except Exception as err:
+            return WriteResult("unknown", f"the controller did not answer ({err}), so it may "
+                                          f"have taken the change")
+        status = r.status_code
+        if status >= 500:
+            return WriteResult("unknown", f"the controller answered {status}, which does not say "
+                                          f"whether it took the change, so it may have")
+        meta = self._meta(r)
+        if status == 200 and meta.get("rc", "ok") == "ok":
+            return WriteResult("done", "ok")
+        code = str(meta.get("msg") or "").strip()
+        if code:
+            return WriteResult("refused", f'the controller refused the change with "{code}" '
+                                          f"(it answered {status})", code)
+        return WriteResult("refused", f"the controller refused the change without saying why "
+                                      f"(it answered {status})")
 
     def put_device_config(self, device_id, payload, site="default"):
-        """PUT a partial config document. Returns (ok: bool, message: str).
+        """PUT a partial config document. Returns a WriteResult (done, refused,
+        unknown or not sent).
 
         DANGER, and the whole reason the helpers below exist: a list-valued key
         REPLACES the stored list wholesale. Sending a radio_table that holds
         only the radio you meant to edit DELETES every other radio's settings on
-        that AP. Never hand-build a list for this — read the current document,
+        that AP. Never hand-build a list for this: read the current document,
         edit the copy in place, and send the entire list back.
         """
-        url = f"{self.base}{self._prefix}/s/{site}/rest/device/{device_id}"
-        try:
-            http = self._http()
-            r = http.put(url, json=payload, timeout=self.timeout)
-            if r.status_code == 401:
-                self._log("session expired (401) on PUT — re-login")
-                r = self._http_after_401(http).put(url, json=payload, timeout=self.timeout)
-        except (UniFiLoginRefused, UniFiSignInHeld):
-            raise                       # the caller arms or keeps the sign-in wait
-        except Exception as err:
-            return False, f"PUT connection error: {err}"
-        if r.status_code != 200:
-            body = ""
-            try:
-                body = str(r.json().get("meta", {}).get("msg", ""))
-            except Exception:
-                body = r.text[:160]
-            return False, f"PUT -> HTTP {r.status_code} {body}".strip()
-        return True, "ok"
+        return self._put_result(
+            lambda: f"{self.base}{self._prefix}/s/{site}/rest/device/{device_id}", payload)
 
-    # ── what min-RSSI actually is on Network 10 (measured 29-08-2026) ──────
+    # -- what min-RSSI actually is on Network 10 (measured 29-08-2026) ----
     #
     # DO NOT send per-radio min_rssi writes to Network 10+ without re-testing.
     # The plugin refuses them up front there (plugin.py per_ap_min_rssi_supported).
     # On this controller (Network 10.5.67) they are a dead end, in two ways:
     #
-    #   * `rest/device` — the classic device-config endpoint — is GONE. Every
+    #   * `rest/device`, the classic device-config endpoint, is GONE. Every
     #     shape of it (by _id, by mac, the bare collection) returns
     #     api.err.NotFound.
-    #   * The older `upd/device/<id>` route DOES still work for radio_table —
+    #   * The older `upd/device/<id>` route DOES still work for radio_table,
     #     but only for some fields, which is the trap. Measured on this
     #     controller: `channel` writes STORE (Living Room In-Wall ng went
     #     auto -> 11 and read back 11), while `min_rssi` on the same PUT, in the
     #     same table, through the same route, is SILENTLY DISCARDED (Bedroom AP:
     #     sent -70, got HTTP 200, read back -80 unchanged).
     #
-    #     So the rule is not "this endpoint is dead" — it is "min_rssi is a dead
+    #     So the rule is not "this endpoint is dead": it is "min_rssi is a dead
     #     FIELD and the endpoint will not tell you". A caller trusting the 200
     #     would report six APs configured having changed nothing. This is why
     #     every write in this module reads back: a 200 is not evidence, and the
@@ -677,69 +954,22 @@ class UniFiSession:
     # are vestigial. They describe what an older controller once stored.
     #
     # Steering now lives per-SSID in `rest/wlanconf`, which does work (PUT
-    # stores and reads back correctly — proven by writing -76 and restoring
+    # stores and reads back correctly, proven by writing -76 and restoring
     # -75 on an inert field). But the only bands offered are `na` (5GHz) and
     # `6e`: **there is no roaming_assistant_ng_*, so 2.4GHz has no min-RSSI at
     # all on this version.** For a 2.4-only SSID the available levers are
-    # `bss_transition` (802.11v — the AP suggests a better AP instead of
+    # `bss_transition` (802.11v: the AP suggests a better AP instead of
     # kicking) and `minrate_ng_data_rate_kbps` (a floor that distant clients
-    # cannot hold, which sheds them without a hard disconnect).
-
-    def get_wlans(self, site="default"):
-        """Every WLAN's full config document. This IS editable — see put_wlan."""
-        http = self._http()
-        url = f"{self.base}{self._prefix}/s/{site}/rest/wlanconf"
-        r = http.get(url, timeout=self._read_timeouts())
-        if r.status_code == 401:
-            r = self._http_after_401(http).get(url, timeout=self._read_timeouts())
-        if r.status_code != 200:
-            raise UniFiError(f"GET rest/wlanconf -> HTTP {r.status_code}")
-        return r.json().get("data", [])
-
-    def set_wlan_fields(self, wlan_id, fields, site="default", dry_run=False):
-        """Set named fields on one WLAN, verifying each one landed.
-
-        Returns (ok, message). Partial writes are reported as failures naming
-        the fields that did not stick, because the controller returns 200 for a
-        field it chose to ignore just as readily as for one it stored.
-        """
-        if not isinstance(fields, dict) or not fields:
-            return False, "no fields given"
-        current = {w["_id"]: w for w in self.get_wlans(site)}
-        wlan = current.get(wlan_id)
-        if wlan is None:
-            return False, f"WLAN {wlan_id} not found"
-        deltas = {k: v for k, v in fields.items() if wlan.get(k) != v}
-        if not deltas:
-            return True, "already set — nothing sent"
-        if dry_run:
-            return True, "would set " + ", ".join(
-                f"{k}: {wlan.get(k)!r} -> {v!r}" for k, v in sorted(deltas.items()))
-
-        url = f"{self.base}{self._prefix}/s/{site}/rest/wlanconf/{wlan_id}"
-        try:
-            r = self._http().put(url, json=deltas, timeout=self.timeout)
-        except (UniFiLoginRefused, UniFiSignInHeld):
-            raise                       # the caller arms or keeps the sign-in wait
-        except Exception as err:
-            return False, f"PUT connection error: {err}"
-        if r.status_code != 200:
-            return False, f"PUT -> HTTP {r.status_code} {r.text[:120]}"
-
-        after = {w["_id"]: w for w in self.get_wlans(site)}.get(wlan_id) or {}
-        ignored = [k for k, v in deltas.items() if after.get(k) != v]
-        if ignored:
-            return False, ("controller accepted the PUT but did not store: "
-                           + ", ".join(sorted(ignored)))
-        return True, "set " + ", ".join(
-            f"{k}: {wlan.get(k)!r} -> {v!r}" for k, v in sorted(deltas.items()))
+    # cannot hold, which sheds them without a hard disconnect). v1.8: the
+    # plugin writes none of these; the unused wlanconf reader and writer
+    # (get_wlans, set_wlan_fields) and get_sites were removed.
 
     def set_radio_min_rssi(self, device_id, radio, value, enabled=True,
                            site="default", dry_run=False):
         """Set min-RSSI on ONE radio of one AP, preserving every other setting.
 
         `radio` is UniFi's band name: "ng" = 2.4GHz, "na" = 5GHz, "6e" = 6GHz.
-        Returns (ok, message). With dry_run the change is described and nothing
+        Returns a WriteResult. With dry_run the change is described and nothing
         is sent, which is how the caller previews a fleet-wide edit.
 
         min_rssi is stored as a NEGATIVE integer. A positive number here would
@@ -749,11 +979,15 @@ class UniFiSession:
         try:
             value = int(value)
         except (TypeError, ValueError):
-            return False, f"min_rssi {value!r} is not a number"
+            return WriteResult("not sent", f'the minimum RSSI "{value}" is not a whole number, '
+                                           f"so nothing was sent")
         if value > 0:
             value = -value
-        if not (-94 <= value <= -60):
-            return False, f"min_rssi {value} outside the sane range -94..-60"
+        if not (MIN_RSSI_LOWEST <= value <= MIN_RSSI_HIGHEST):
+            return WriteResult("not sent", f"a minimum RSSI of {value} dBm is outside "
+                                           f"{MIN_RSSI_LOWEST} to {MIN_RSSI_HIGHEST} dBm, so "
+                                           f"nothing was sent")
+        band = RADIO_NAMES.get(radio, radio)
 
         # v1.2: no blanket 2.4GHz refusal here any more. It was right for
         # Network 10 and wrong for 9 and earlier, where the per-radio field is
@@ -762,49 +996,86 @@ class UniFiSession:
         # still reports any field a controller silently ignores.
         try:
             doc = self.get_device_config(device_id, site)
-        except UniFiError as err:
-            return False, (f"this controller has no per-access-point settings route "
-                           f"({err}), which is how UniFi Network 10 and later behave. "
-                           f"Nothing was changed.")
+        except (UniFiLoginRefused, UniFiSignInHeld, UniFiNotSent):
+            raise                       # v1.8: a sign-in matter, never "Network 10"
+        except UniFiHTTPError as err:
+            if err.status == 404 or err.code == "api.err.NotFound":
+                return WriteResult("not sent", "this controller has no per-access-point settings "
+                                               "route, which is how UniFi Network 10 and later "
+                                               "behave, so nothing was changed")
+            return WriteResult("not sent", f"its stored settings could not be read ({err}), so "
+                                           f"nothing was changed")
+        except Exception as err:
+            return WriteResult("not sent", f"its stored settings could not be read ({err}), so "
+                                           f"nothing was changed")
         if not doc:
-            return False, "device config not found"
+            return WriteResult("not sent", "the controller has no stored settings for it, so "
+                                           "nothing was changed")
         table = doc.get("radio_table")
         if not isinstance(table, list) or not table:
-            return False, "device has no radio_table (not an AP?)"
+            return WriteResult("not sent", "it has no radio table (is it an access point?), so "
+                                           "nothing was changed")
 
         found = None
         for entry in table:
-            if entry.get("radio") == radio:
+            if isinstance(entry, dict) and entry.get("radio") == radio:
                 found = entry
                 break
         if found is None:
-            return False, f"no {radio} radio on this device"
+            return WriteResult("not sent", f"it has no {band} radio, so nothing was changed")
+
+        def words(level, on):
+            return f"{level} dBm, {'on' if on else 'off'}"
 
         was = (found.get("min_rssi_enabled"), found.get("min_rssi"))
         if was == (bool(enabled), value):
-            return True, f"already {value} ({'on' if enabled else 'off'}) — nothing sent"
+            return WriteResult("unchanged", f"already {words(value, enabled)}, nothing sent")
         if dry_run:
-            return True, f"would set {radio} min_rssi {was[1]} -> {value}, enabled {was[0]} -> {bool(enabled)}"
+            return WriteResult("would change", f"would change the {band} minimum RSSI from "
+                                               f"{words(was[1], was[0])} to {words(value, enabled)}")
 
         found["min_rssi_enabled"] = bool(enabled)
         found["min_rssi"] = value
-        ok, msg = self.put_device_config(device_id, {"radio_table": table}, site)
-        if not ok:
-            return False, msg
+        result = self.put_device_config(device_id, {"radio_table": table}, site)
+        outcome, message = write_outcome(result)
+        if outcome in ("refused", "not sent"):
+            return WriteResult(outcome, message, getattr(result, "code", ""))
+        lost = outcome == "unknown"
 
         # Read back. A 200 means the controller accepted the document, not that
-        # it stored what we meant — and a silently-ignored field would look
-        # exactly like success.
-        check = self.get_device_config(device_id, site)
+        # it stored what we meant, and a silently-ignored field would look
+        # exactly like success. v1.8: a read-back that fails is "unconfirmed",
+        # never "not changed": the controller may well hold the new value.
+        try:
+            check = self.get_device_config(device_id, site)
+        except UniFiLoginRefused as err:
+            return self._unread(lost, message, "the controller refused the sign-in", err)
+        except Exception as err:
+            return self._unread(lost, message, str(err))
+        changed = f"changed the {band} minimum RSSI from {words(was[1], was[0])} to {words(value, enabled)}"
         for entry in (check.get("radio_table") or []):
-            if entry.get("radio") == radio:
+            if isinstance(entry, dict) and entry.get("radio") == radio:
                 if entry.get("min_rssi") == value and bool(entry.get("min_rssi_enabled")) == bool(enabled):
-                    return True, f"{radio} min_rssi {was[1]} -> {value}, enabled {was[0]} -> {bool(enabled)}"
-                return False, (f"write not reflected: asked {value}/{enabled}, "
-                               f"controller holds {entry.get('min_rssi')}/{entry.get('min_rssi_enabled')}")
-        return False, "read-back could not find the radio"
+                    return WriteResult("done", changed)
+                if lost:
+                    return WriteResult("unknown", message)
+                return WriteResult("not stored", f"the controller answered OK but holds "
+                                                 f"{words(entry.get('min_rssi'), entry.get('min_rssi_enabled'))}")
+        if lost:
+            return WriteResult("unknown", message)
+        return WriteResult("unconfirmed", "the controller took the change, but its read-back "
+                                          "had no such radio to check")
 
-    # ── transmit power (v1.3, 05-10-2026) ──────────────────────────────────
+    @staticmethod
+    def _unread(lost, message, why, refusal=None):
+        """The result when a write's read-back failed (v1.8)."""
+        if lost:
+            return WriteResult("unknown", f"{message}, and reading it back failed too ({why})",
+                               refusal=refusal)
+        return WriteResult("unconfirmed", f"the controller took the change, but it could not be "
+                                          f"read back to check ({why})", refusal=refusal)
+
+    # -- transmit power (v1.3, 05-10-2026) ----------------------------------
     #
     # Network 10 has no rest/device, but PUT upd/device/<_id> with the WHOLE
     # radio_table stores tx_power_mode (measured 29-09 and 05-10-2026: Dining
@@ -812,74 +1083,104 @@ class UniFiSession:
     # minutes). The table is taken from stat/device, edited in place and sent
     # back whole, because a list-valued key replaces the stored list.
 
-    def _ap_row(self, device_id, site="default"):
-        for row in self.get_devices(site):
-            if row.get("_id") == device_id:
+    def _ap_row(self, device_id, site="default", mac=""):
+        """The AP's stat/device row. v1.8: with its MAC, one device is read
+        (short wait); the whole device list is read only when that fails, and
+        then with ACTION_READ_SECONDS, not the poll's long wait."""
+        if mac:
+            try:
+                row = self.get_device_now(mac, site, timeout=ACTION_READ_SECONDS)
+            except (UniFiLoginRefused, UniFiSignInHeld):
+                raise
+            except Exception:
+                row = None
+            if isinstance(row, dict) and row.get("_id") == device_id:
+                return row
+            rows = self._get("stat/device", site, read_timeout=ACTION_READ_SECONDS)
+        else:
+            rows = self.get_devices(site)
+        for row in rows:
+            if isinstance(row, dict) and row.get("_id") == device_id:
                 return row
         return None
 
     def set_radio_tx_power(self, device_id, radio, mode, power=None,
-                           site="default", dry_run=False):
-        """Set the transmit power of ONE radio on one AP. Returns (ok, message).
+                           site="default", dry_run=False, mac=""):
+        """Set the transmit power of ONE radio on one AP. Returns a WriteResult.
 
         `radio` is "ng" (2.4GHz), "na" (5GHz) or "6e" (6GHz). `mode` is one of
         TX_POWER_MODES; "custom" needs `power` in dBm. A radio that is switched
         off is refused: writing a power mode to it would switch it back on.
+        `mac` (v1.8) lets the reads ask for this one device only.
         """
         mode = str(mode or "").strip().lower()
         if mode not in TX_POWER_MODES:
-            return False, f"power mode {mode!r} is not one of {', '.join(TX_POWER_MODES)}"
+            return WriteResult("not sent", f'the power mode "{mode}" is not one of '
+                                           f"{', '.join(TX_POWER_MODES)}, so nothing was sent")
         if mode == "custom":
             try:
                 power = int(power)
             except (TypeError, ValueError):
-                return False, f"custom power {power!r} is not a whole number of dBm"
+                return WriteResult("not sent", f'the custom power "{power}" is not a whole number '
+                                               f"of dBm, so nothing was sent")
             if not (TX_POWER_MIN_DBM <= power <= TX_POWER_MAX_DBM):
-                return False, f"custom power {power} dBm is outside {TX_POWER_MIN_DBM}-{TX_POWER_MAX_DBM}"
+                return WriteResult("not sent", f"a custom power of {power} dBm is outside "
+                                               f"{TX_POWER_MIN_DBM} to {TX_POWER_MAX_DBM}, so "
+                                               f"nothing was sent")
 
-        row = self._ap_row(device_id, site)
+        row = self._ap_row(device_id, site, mac)
         if row is None:
-            return False, "access point not found on the controller"
+            return WriteResult("not sent", "the controller does not list this access point, so "
+                                           "nothing was sent")
         table = row.get("radio_table")
         if not isinstance(table, list) or not table:
-            return False, "access point has no radio table"
-        entry = next((e for e in table if e.get("radio") == radio), None)
+            return WriteResult("not sent", "this access point has no radio table, so nothing was sent")
+        entry = next((e for e in table if isinstance(e, dict) and e.get("radio") == radio), None)
         if entry is None:
-            return False, f"this access point has no {RADIO_NAMES.get(radio, radio)} radio"
+            return WriteResult("not sent", f"this access point has no {RADIO_NAMES.get(radio, radio)} "
+                                           f"radio, so nothing was sent")
         was = entry.get("tx_power_mode")
         if was == "disabled":
-            return False, (f"the {RADIO_NAMES.get(radio, radio)} radio is switched off, "
-                           f"and setting its power would switch it on. Nothing was changed.")
+            return WriteResult("not sent", f"the {RADIO_NAMES.get(radio, radio)} radio is switched "
+                                           f"off, and setting its power would switch it on. Nothing "
+                                           f"was changed.")
         was_power = entry.get("tx_power")
         if was == mode and (mode != "custom" or str(was_power) == str(power)):
-            return True, f"already {describe_tx_power(mode, power)}, nothing sent"
+            return WriteResult("unchanged", f"already {describe_tx_power(mode, power)}, nothing sent")
         if dry_run:
-            return True, f"would change {describe_tx_power(was, was_power)} to {describe_tx_power(mode, power)}"
+            return WriteResult("would change", f"would change {describe_tx_power(was, was_power)} "
+                                               f"to {describe_tx_power(mode, power)}")
 
         entry["tx_power_mode"] = mode
         if mode == "custom":
             entry["tx_power"] = power
-        url = f"{self.base}{self._prefix}/s/{site}/upd/device/{device_id}"
-        try:
-            http = self._http()
-            r = http.put(url, json={"radio_table": table}, timeout=self.timeout)
-            if r.status_code == 401:
-                r = self._http_after_401(http).put(url, json={"radio_table": table},
-                                                  timeout=self.timeout)
-        except (UniFiLoginRefused, UniFiSignInHeld):
-            raise                       # the caller arms or keeps the sign-in wait
-        except Exception as err:
-            return False, f"PUT connection error: {err}"
-        if r.status_code != 200:
-            return False, f"PUT -> HTTP {r.status_code} {r.text[:120]}"
+        result = self._put_result(
+            lambda: f"{self.base}{self._prefix}/s/{site}/upd/device/{device_id}",
+            {"radio_table": table})
+        outcome, message = write_outcome(result)
+        if outcome in ("refused", "not sent"):
+            return WriteResult(outcome, message, getattr(result, "code", ""))
+        lost = outcome == "unknown"
 
         # A 200 is not evidence: this route silently drops some fields.
-        check = self._ap_row(device_id, site) or {}
-        got = next((e for e in (check.get("radio_table") or []) if e.get("radio") == radio), {})
+        try:
+            check = self._ap_row(device_id, site, mac) or {}
+        except UniFiLoginRefused as err:
+            return self._unread(lost, message, "the controller refused the sign-in", err)
+        except Exception as err:
+            return self._unread(lost, message, str(err))
+        got = next((e for e in (check.get("radio_table") or [])
+                    if isinstance(e, dict) and e.get("radio") == radio), {})
         if got.get("tx_power_mode") != mode or (mode == "custom" and str(got.get("tx_power")) != str(power)):
-            return False, (f"the controller answered OK but holds "
-                           f"{describe_tx_power(got.get('tx_power_mode'), got.get('tx_power'))}")
-        return True, f"changed from {describe_tx_power(was, was_power)} to {describe_tx_power(mode, power)}"
+            if lost:
+                return WriteResult("unknown", message)
+            if not got:
+                return WriteResult("unconfirmed", "the controller took the change, but its "
+                                                  "read-back had no such radio to check")
+            return WriteResult("not stored", f"the controller answered OK but holds "
+                                             f"{describe_tx_power(got.get('tx_power_mode'), got.get('tx_power'))}")
+        return WriteResult("done", f"changed from {describe_tx_power(was, was_power)} to "
+                                   f"{describe_tx_power(mode, power)}")
 
     def close(self):
         """Close for good: a sign-in under way cannot put a session back."""

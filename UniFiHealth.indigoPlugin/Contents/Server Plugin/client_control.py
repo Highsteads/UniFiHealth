@@ -6,9 +6,13 @@
 #              which may be reconnected, and what the controller's answers mean.
 #              No Indigo and no network apart from asking this Mac for its own
 #              addresses.
-# Author:      CliveS & Claude Sonnet 5.5
-# Date:        10-12-2026
-# Version:     1.0
+# Author:      CliveS & Claude Sonnet 5.5; Claude Opus 5.5 (1.1)
+# Date:        16-12-2026
+# Version:     1.1
+#
+# v1.1 (16-12-2026, deep review): a block is refused when this Mac's own
+#   addresses and MACs could not be read at all (the guard used to lapse
+#   without a word), and for the client at the controller's own address.
 #
 # The commands are POST cmd/stamgr with {"cmd": "block-sta" | "unblock-sta" |
 # "kick-sta", "mac": <client mac>}. Three sources agree: aiounifi's
@@ -94,28 +98,40 @@ def local_macs():
     return parse_ifconfig_macs(out)
 
 
-def block_refusal(mac, client_row=None, unifi_macs=None, my_addresses=None, my_macs=None):
+def block_refusal(mac, client_row=None, unifi_macs=None, my_addresses=None, my_macs=None,
+                  controller_host=""):
     """Why this client must not be blocked, or '' when it may be.
 
     Refused: a MAC that is not one; one of the network's own UniFi devices
-    (blocking an access point or switch cuts the network); and the computer
-    running Indigo, found by its IP address on the controller's row for it,
-    because blocking that cuts the plugin's own link to the controller."""
+    (blocking an access point or switch cuts the network); the computer
+    running Indigo, found by its MAC or by its IP address on the controller's
+    row for it, because blocking that cuts the plugin's own link to the
+    controller; the client at the controller's own address (v1.1); and, v1.1,
+    any client at all when neither this Mac's addresses nor its MACs could be
+    read, because then the plugin cannot tell whether the client is this Mac."""
     clean = valid_mac(mac)
     if not clean:
         return "that is not a valid MAC address"
     if clean in {str(m).lower() for m in (unifi_macs or ())}:
         return ("it is one of the network's own UniFi devices, and blocking it would "
                 "cut the network")
-    if clean in {valid_mac(m) for m in (my_macs or ()) if valid_mac(m)}:
+    own_macs = {valid_mac(m) for m in (my_macs or ()) if valid_mac(m)}
+    if clean in own_macs:
         return ("it is the computer running Indigo, and blocking it would cut the "
                 "plugin's own link to the controller")
     mine = {str(a) for a in (my_addresses or ()) if a}
     row = client_row or {}
-    for key in ("ip", "last_ip", "fixed_ip"):
-        if mine and str(row.get(key) or "") in mine:
-            return ("it is the computer running Indigo, and blocking it would cut the "
-                    "plugin's own link to the controller")
+    addresses = {str(row.get(key) or "") for key in ("ip", "last_ip", "fixed_ip")} - {""}
+    if mine & addresses:
+        return ("it is the computer running Indigo, and blocking it would cut the "
+                "plugin's own link to the controller")
+    host = str(controller_host or "").strip()
+    if host and host in addresses:
+        return ("it is at the controller's own address, and blocking it could cut the "
+                "plugin's link to the controller")
+    if not mine and not own_macs:
+        return ("this Mac's own network addresses could not be read, so the plugin cannot "
+                "tell whether this client is the computer running Indigo")
     return ""
 
 

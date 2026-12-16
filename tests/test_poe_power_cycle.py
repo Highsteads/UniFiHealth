@@ -462,8 +462,10 @@ def test_the_controllers_refusal_code_is_kept():
     s = api_session(Resp(400, body))
     assert s.power_cycle_port(SW_MAC, 20) == ("refused", "api.err.InvalidTargetPort")
     s = api_session(Resp(400, body))
-    ok, msg = s.command(SW_MAC, "restart")
-    assert not ok and msg.endswith("HTTP 400 api.err.InvalidTargetPort")
+    result = s.command(SW_MAC, "restart")
+    ok, msg = result
+    assert not ok and result.outcome == "refused" and result.code == "api.err.InvalidTargetPort"
+    assert msg == 'the controller refused it with "api.err.InvalidTargetPort" (it answered 400)'
     s = api_session(Resp(200, {"meta": {"rc": "error", "msg": "api.err.NoPermission"}}))
     assert s.power_cycle_port(SW_MAC, 2) == ("refused", "api.err.NoPermission")
     s = api_session(Resp(403, ValueError("not json")))
@@ -887,7 +889,13 @@ def test_ap_transmit_power_arms_the_wait_on_a_refused_sign_in(monkeypatch):
     p.ap_devices = {42: CTRL_ID}
     ap = base.FakeDev(dev_id=42, type_id="unifiAP", name="Hall AP")
     ap.address = AP_MAC
-    p._session_for = MagicMock(side_effect=API.UniFiLoginRefused(429))
+    # review 16-12-2026: the action uses the open session and never signs in
+    # itself; a refusal met by its own reads (a 401, then a refused sign-in)
+    # still arms the wait
+    live = MagicMock()
+    live.set_radio_tx_power.side_effect = API.UniFiLoginRefused(429)
+    p.controllers[CTRL_ID]["session"] = live
+    p._session_for = MagicMock(side_effect=AssertionError("must not sign in"))
     p._login_refused = MagicMock()
     p.action_set_tx_power(types.SimpleNamespace(props={"band": "ng", "powerMode": "high"}), ap)
     assert p._login_refused.call_count == 1
@@ -944,10 +952,12 @@ def test_an_access_point_command_says_it_was_not_sent_after_a_refused_sign_in(mo
     p._login_refused = MagicMock()
     p.ap_devices = {42: CTRL_ID}
     ap = base.FakeDev(dev_id=42, type_id="unifiAP", name="Hall AP")
+    ap.address = AP_MAC
+    p.controllers[CTRL_ID]["devices_by_mac"][AP_MAC]["state"] = 1
     p.action_restart_ap(None, ap)
     assert p._login_refused.call_count == 1
-    assert lines(p.logger.error) == ["Hall AP: 'restart' was not sent, because the controller "
-                                     "refused the sign-in."]
+    assert lines(p.logger.error) == ["Restart Access Point: nothing was sent to Hall AP, because "
+                                     "the controller refused the sign-in."]
 
 
 def test_an_access_point_command_waits_for_a_controller_that_is_not_answering(monkeypatch):
@@ -956,8 +966,8 @@ def test_an_access_point_command_waits_for_a_controller_that_is_not_answering(mo
     ap = base.FakeDev(dev_id=42, type_id="unifiAP", name="Hall AP")
     p.action_locate_ap(None, ap)
     assert made == []
-    assert lines(p.logger.error) == ["Hall AP: 'set-locate' was not sent, because UniFi Controller "
-                                     "is not answering at the moment."]
+    assert lines(p.logger.error) == ["Locate Access Point: nothing was sent to Hall AP, because "
+                                     "UniFi Controller is not answering at the moment."]
 
 
 # ── after the review: the session itself refuses to sign in ─────────────────
@@ -1020,7 +1030,8 @@ def test_a_poll_caught_mid_way_is_not_counted_as_a_failure(monkeypatch):
 
 def test_command_treats_a_200_that_says_error_as_a_refusal():
     s = api_session(Resp(200, {"meta": {"rc": "error", "msg": "api.err.NoPermission"}}))
-    assert s.command(AP_MAC, "restart") == (False, "command 'restart' -> HTTP 200 api.err.NoPermission")
+    result = s.command(AP_MAC, "restart")
+    assert result.outcome == "refused" and result.code == "api.err.NoPermission" and not result[0]
     s = api_session(Resp(200, {"meta": {"rc": "ok"}}))
     assert s.command(AP_MAC, "restart") == (True, "ok")
 

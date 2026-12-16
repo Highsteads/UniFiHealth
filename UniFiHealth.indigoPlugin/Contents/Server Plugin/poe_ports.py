@@ -8,8 +8,16 @@
 #              network: everything works on the rows stat/device and stat/sta
 #              already return, so it runs under tests unchanged.
 # Author:      CliveS & Claude Opus 5.5
-# Date:        07-12-2026
-# Version:     1.2
+# Date:        16-12-2026
+# Version:     1.3
+#
+# v1.3 (16-12-2026, deep review): UniFi devices fed by a port (an access point,
+#   a switch) are found from their own uplink (uplink_mac, uplink_remote_port)
+#   and named in the port list and the log, since they are in no client list.
+#   A port that feeds a switch or gateway, is the switch's own uplink, or
+#   carries this Mac is refused, and so is a switch the controller does not
+#   show as connected (state present and not 1). A row with no state at all
+#   is not refused: the PoE fixtures recorded elsewhere carry none.
 #
 # v1.1 (07-12-2026, after review): drop_evidence returns (words, sure). A link
 #   seen down counts only where it was up before; a time the switch reports
@@ -194,6 +202,33 @@ def port_power_words(port):
     return "PoE allowed, powering nothing"
 
 
+def devices_on_port(devices_by_mac, device_mac, port_idx):
+    """(name, kind) for every UniFi device whose own uplink is this port.
+
+    Access points and PoE-powered switches are not in the client list
+    (stat/sta), so clients_on_port never sees them; each device row says which
+    device and port it hangs off (uplink.uplink_mac, uplink.uplink_remote_port,
+    the fields the plugin reads for an AP's uplink)."""
+    idx = _as_int(port_idx)
+    mac = str(device_mac or "").lower()
+    found = []
+    for other_mac, row in (devices_by_mac or {}).items():
+        if not isinstance(row, dict) or str(other_mac or "").lower() == mac:
+            continue
+        up = row.get("uplink") if isinstance(row.get("uplink"), dict) else {}
+        if str(up.get("uplink_mac") or "").lower() != mac or _as_int(up.get("uplink_remote_port")) != idx:
+            continue
+        name = str(row.get("name") or row.get("model") or other_mac).strip()
+        found.append((name, DEVICE_KINDS.get(str(row.get("type") or ""), "device")))
+    return sorted(found, key=lambda t: t[0].lower())
+
+
+def fed_names(clients, devices_by_mac, device_mac, port_idx):
+    """Everything this port feeds, UniFi devices first, as names for a person."""
+    names = [f"{name} ({kind})" for name, kind in devices_on_port(devices_by_mac, device_mac, port_idx)]
+    return names + clients_on_port(clients, device_mac, port_idx)
+
+
 def clients_on_port(clients, device_mac, port_idx):
     """Names of the wired clients the controller places on this port."""
     idx = _as_int(port_idx)
@@ -218,11 +253,12 @@ def join_words(items):
     return ", ".join(items[:-1]) + " and " + items[-1]
 
 
-def port_menu(device_row, clients=None):
+def port_menu(device_row, clients=None, devices_by_mac=None):
     """(str(port_idx), label) for every port on this device, in port order.
 
     Every port is listed, PoE or not, so the dialog shows the whole switch; the
     dialog's check and the action refuse a port that cannot be power-cycled.
+    v1.3: UniFi devices the port feeds (devices_by_mac) are named too.
     """
     row = device_row or {}
     mac = row.get("mac", "")
@@ -232,7 +268,7 @@ def port_menu(device_row, clients=None):
         if idx is None:
             continue
         parts = [port_name(port)]
-        on_it = clients_on_port(clients, mac, idx)
+        on_it = fed_names(clients, devices_by_mac, mac, idx)
         if on_it:
             parts.append(join_words(on_it))
         parts.append(port_power_words(port))
@@ -241,16 +277,27 @@ def port_menu(device_row, clients=None):
     return [item for _, item in items]
 
 
-def power_cycle_refusal(device_row, port_idx):
+def power_cycle_refusal(device_row, port_idx, devices_by_mac=None, clients=None,
+                        my_addresses=None, my_macs=None):
     """Why this port must not be power-cycled, or '' when it may be.
 
-    Refused: a device the controller does not list, a port it does not have, a
-    port that cannot supply power, one whose PoE is switched off, and one that
-    is not supplying power now (poe_enable not true). The last is what the
-    controller itself refuses with api.err.InvalidTargetPort (07-12-2026).
+    Refused: a device the controller does not list, one it shows as not
+    connected (v1.3), a port it does not have, a port that cannot supply
+    power, one whose PoE is switched off, and one that is not supplying power
+    now (poe_enable not true). The last is what the controller itself refuses
+    with api.err.InvalidTargetPort (07-12-2026).
+
+    v1.3: also refused, a port that is the device's own uplink, one that feeds
+    a switch or gateway (everything behind it would go down), and one that
+    carries the computer running Indigo. An access point on the port is
+    allowed: restarting a stuck one is what the action is for.
     """
     if not isinstance(device_row, dict) or not device_row:
         return "the controller does not list that device any more"
+    state = device_row.get("state")
+    if state is not None and _as_int(state) != 1:
+        return (f"the controller does not show it as connected (its state is {state}), so "
+                f"its port readings may be out of date")
     idx = _as_int(port_idx)
     if idx is None:
         return "no port was chosen"
@@ -263,10 +310,28 @@ def power_cycle_refusal(device_row, port_idx):
         return f"PoE is switched off on port {idx}, so there is no power to cut"
     if port.get("poe_enable") is not True:
         return f"port {idx} is not supplying power to anything at the moment"
+    if port.get("is_uplink") is True:
+        return f"port {idx} is this device's own link to the rest of the network"
+    mac = str(device_row.get("mac") or "").lower()
+    big = [name for name, kind in devices_on_port(devices_by_mac, mac, idx)
+           if kind in ("switch", "gateway")]
+    if big:
+        return (f"port {idx} feeds {join_words(big)}, and cutting its power would take down "
+                f"everything behind it")
+    mine = {str(a) for a in (my_addresses or ()) if a}
+    own = {str(m).lower() for m in (my_macs or ()) if m}
+    for c in clients or []:
+        if not isinstance(c, dict):
+            continue
+        if str(c.get("sw_mac") or "").lower() != mac or _as_int(c.get("sw_port")) != idx:
+            continue
+        if str(c.get("mac") or "").lower() in own or str(c.get("ip") or "") in mine:
+            return (f"port {idx} carries the computer running Indigo, and cutting it would "
+                    f"cut the plugin's own link to the controller")
     return ""
 
 
-# ── Did the port really lose power? ─────────────────────────────────────────
+# -- Did the port really lose power? ----------------------------------------
 #
 # The switch answers "ok" whether or not the port drops (measured 27-08-2026
 # by startup_z2m_check.py: the first call changed nothing, an identical second

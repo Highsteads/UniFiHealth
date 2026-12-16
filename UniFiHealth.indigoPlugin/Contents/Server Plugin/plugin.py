@@ -279,7 +279,21 @@ except ImportError:
     install_timestamp_filter = None
 
 from unifi_api import (UniFiSession, UniFiError, UniFiLoginRefused, UniFiSignInHeld,  # noqa: E402
-                       RADIO_NAMES, TX_POWER_MIN_DBM, TX_POWER_MAX_DBM)
+                       RADIO_NAMES, TX_POWER_MIN_DBM, TX_POWER_MAX_DBM,
+                       MIN_RSSI_LOWEST, MIN_RSSI_HIGHEST, write_outcome, clean_host,
+                       clean_port, describe_tx_power)
+try:
+    from plugin_utils import as_bool as _as_bool
+except ImportError:
+    def _as_bool(value, default=False):
+        if isinstance(value, bool):
+            return value
+        text = str(value if value is not None else "").strip().lower()
+        if text in ("true", "1", "yes", "on"):
+            return True
+        if text in ("false", "0", "no", "off"):
+            return False
+        return default
 
 # Credentials: IndigoSecrets.py first, PluginConfig / device fields as fallback.
 _sys.path.insert(0, "/Library/Application Support/Perceptive Automation")
@@ -325,6 +339,19 @@ POE_FIRST_LOOK_SECONDS = 20    # the first check after a request comes this soon
 # minute, so a trigger looping on a stale reading cannot flood the controller.
 KNOWN_CLIENTS_SECONDS      = 300
 CLIENT_COMMAND_WAIT_SECONDS = 60
+
+# v0.12.1 (review 16-12-2026): the other writes get waits of their own, so a
+# trigger looping on a stale reading cannot restart an access point, or switch
+# a radio's power back and forth, at every run. A lost reply arms them too.
+AP_RESTART_WAIT_SECONDS = 600
+TX_POWER_WAIT_SECONDS   = 300
+# Restarting a console that is also the router takes the internet, DHCP and
+# the controller down for minutes, not a short Wi-Fi drop.
+GATEWAY_TYPES = ("udm", "ugw", "uxg")
+# The read of the controller's client records just after a block or unblock
+# is made on the action thread, so it waits this long at most, not the poll's
+# CONTROLLER_READ_TIMEOUT.
+ACTION_READ_SECONDS = 10.0
 
 # v0.12.0: what is built from the documents and not yet seen working here. Each
 # line is logged once per plugin run, the first time that part is used (a switch
@@ -771,9 +798,10 @@ class Plugin(indigo.PluginBase):
             self.logger.info("No UniFi Controller yet — add one, or set UNIFI_* in IndigoSecrets.py")
 
     def _have_creds(self):
-        """True only when IndigoSecrets.py supplies a complete credential set —
-        used to decide whether to auto-create the controller at startup."""
-        return bool(UNIFI_HOST and UNIFI_USERNAME and UNIFI_PASSWORD)
+        """True only when IndigoSecrets.py supplies a complete credential set:
+        the host and either a username and password or (v0.12.1) an API key.
+        Used to decide whether to auto-create the controller at startup."""
+        return bool(UNIFI_HOST and ((UNIFI_USERNAME and UNIFI_PASSWORD) or UNIFI_API_KEY))
 
     def _ensure_folder(self):
         """Return the 'UniFi Health' device folder id, creating it if needed."""
@@ -1058,16 +1086,33 @@ class Plugin(indigo.PluginBase):
         # v0.12.0: an API key stands in for the username and password.
         has_key = bool(UNIFI_API_KEY or str(valuesDict.get("api_key", "")).strip())
         if not (UNIFI_HOST or valuesDict.get("address", "").strip()):
-            errors["address"] = "Enter the controller IP/hostname — not found in IndigoSecrets.py."
+            errors["address"] = "Enter the controller IP/hostname: it is not set in IndigoSecrets.py."
         if not has_key and not (UNIFI_USERNAME or valuesDict.get("username", "").strip()):
-            errors["username"] = ("Enter the UniFi username (or an API key) — neither is in "
+            errors["username"] = ("Enter the UniFi username (or an API key): neither is in "
                                   "IndigoSecrets.py.")
         if not has_key and not (UNIFI_PASSWORD or valuesDict.get("password", "").strip()):
-            errors["password"] = ("Enter the UniFi password (or an API key) — neither is in "
+            errors["password"] = ("Enter the UniFi password (or an API key): neither is in "
                                   "IndigoSecrets.py.")
         if errors:
             errors["showAlertText"] = ("UniFi credentials are incomplete. Fill in the missing field(s), "
                                        "or tick 'Save without configuring', or click Cancel to discard.")
+            return (False, valuesDict, errors)
+        # v0.12.1 (review 16-12-2026): the address and port are cleaned and
+        # checked here, so a slip is a field error, not an Unreachable status
+        # with a Python error every minute.
+        typed = str(valuesDict.get("address", "") or "")
+        if typed.strip():
+            cleaned = clean_host(typed)
+            if not cleaned:
+                errors["address"] = "Enter the controller's address, for example 192.168.1.1."
+            elif cleaned != typed:
+                valuesDict["address"] = cleaned
+        try:
+            clean_port(valuesDict.get("port", ""))
+        except UniFiError:
+            errors["port"] = "Enter a whole number from 1 to 65535, or leave it blank for 443."
+        if errors:
+            errors["showAlertText"] = "Correct the highlighted field(s)."
             return (False, valuesDict, errors)
         return (True, valuesDict)
 
@@ -1138,7 +1183,8 @@ class Plugin(indigo.PluginBase):
                 host, user, pw, port, verify = self._resolve_creds(device)
                 key = self._resolve_api_key(device)
                 if not host or not ((user and pw) or key):
-                    raise UniFiError("no credentials — set UNIFI_* in IndigoSecrets.py or the controller device")
+                    raise UniFiError("no credentials are set: put UNIFI_* in IndigoSecrets.py or "
+                                     "fill in the controller device's settings")
                 kwargs = {"api_key": key} if key else {}
                 session = UniFiSession(host, user, pw, port=port, verify=verify, logger=self.logger,
                                        read_timeout=CONTROLLER_READ_TIMEOUT, **kwargs)
@@ -1156,9 +1202,15 @@ class Plugin(indigo.PluginBase):
 
     def _say_key_outcome(self, device, session):
         """One Event Log line the first time an API key is used in a run: how
-        the controller took it. Nothing when a key is not set."""
+        the controller took it. Nothing when a key is not set. v0.12.1: once a
+        run for each controller and outcome, not again after every outage."""
         self._note_unproven("apikey")
-        if getattr(session, "auth_used", "") == "API key":
+        how = getattr(session, "auth_used", "")
+        said = self._reg("key_outcome_said")
+        if not how or said.get(device.id) == how:
+            return
+        said[device.id] = how
+        if how == "API key":
             self.logger.info(f"{device.name}: signed in with the API key.")
         elif getattr(session, "auth_used", ""):
             self.logger.info(f"{device.name}: the controller did not take the API key for "
@@ -1393,10 +1445,14 @@ class Plugin(indigo.PluginBase):
         was_connected = (device.states.get("status") == "Connected")
         what = ("UNIFI_API_KEY" if getattr(err, "api_key", False)
                 else "UNIFI_USERNAME and UNIFI_PASSWORD")
-        self.logger.warning(
-            f"{device.name}: {err}. Check {what} in "
-            f"IndigoSecrets.py (or this device's settings), then restart UniFi Health. "
-            f"Otherwise the next try is in {minutes_text(wait)}.")
+        if getattr(err, "status", 0) == 429 and getattr(err, "api_key", False):
+            # v0.12.1: a limit on requests is not a wrong key
+            self.logger.warning(f"{device.name}: {err}. The next try is in {minutes_text(wait)}.")
+        else:
+            self.logger.warning(
+                f"{device.name}: {err}. Check {what} in "
+                f"IndigoSecrets.py (or this device's settings), then restart UniFi Health. "
+                f"Otherwise the next try is in {minutes_text(wait)}.")
         if device.states.get("status") != LOGIN_REFUSED_STATUS:
             device.updateStateOnServer("status", LOGIN_REFUSED_STATUS)
             device.updateStateImageOnServer(indigo.kStateImageSel.SensorTripped)
@@ -2301,14 +2357,35 @@ class Plugin(indigo.PluginBase):
     def menuChanged(self, valuesDict=None, typeId=None, devId=None):
         return valuesDict
 
-    # ── Actions (cmd/devmgr) ───────────────────────────────────────────────
+    # -- Actions (cmd/devmgr) -----------------------------------------------------
+
+    AP_COMMANDS = {
+        "restart":      ("Restart Access Point", "restart"),
+        "set-locate":   ("Locate Access Point", "flash its light"),
+        "unset-locate": ("Stop Locating Access Point", "stop flashing its light"),
+    }
+
+    def _controller_host(self, controller):
+        """The controller's own address, cleaned, or '' when it cannot be read."""
+        try:
+            return clean_host(self._resolve_creds(controller)[0])
+        except Exception:
+            return ""
 
     def _ap_command(self, device, cmd, **extra):
+        """Send Restart, Locate or Stop Locating to one access point, after the
+        checks. v0.12.1 (review 16-12-2026): a restart is refused for a console
+        that is also the router (a Dream Router or Dream Machine has an access
+        point device too) and for an access point the controller does not show
+        as connected, and one access point is restarted at most once in
+        AP_RESTART_WAIT_SECONDS. A lost reply is "may have", never "failed",
+        and is never sent again blind: the next check reads the uptime."""
+        title, doing = self.AP_COMMANDS.get(cmd, (cmd, cmd))
         controller_id = self.ap_devices.get(device.id)
         try:
             controller = indigo.devices[controller_id]
         except Exception:
-            self.logger.error(f"{device.name}: no controller bound")
+            self.logger.error(f"{title}: {device.name} has no controller bound, so nothing was sent.")
             return
         # v0.11.0: while the controller is refusing sign-ins, an action must not
         # sign in again either: each refusal keeps the lockout going. And, as
@@ -2317,26 +2394,79 @@ class Plugin(indigo.PluginBase):
         cache = self.controllers.get(controller_id) or {}
         refused = self._refused_words(controller, cache)
         if refused:
-            self.logger.error(f"{device.name}: '{cmd}' was not sent, because {refused}.")
+            self.logger.error(f"{title}: nothing was sent to {device.name}, because {refused}.")
             return
         session = cache.get("session")
         if not cache.get("poll_ok") or session is None:
-            self.logger.error(f"{device.name}: '{cmd}' was not sent, because {controller.name} "
-                              f"is not answering at the moment.")
+            self.logger.error(f"{title}: nothing was sent to {device.name}, because "
+                              f"{controller.name} is not answering at the moment.")
             return
+        mac = str(device.address or "").lower()
+        key = mac
+        if cmd == "restart":
+            row = (cache.get("devices_by_mac") or {}).get(device.address) or \
+                (cache.get("devices_by_mac") or {}).get(mac)
+            reason = self._restart_refusal(controller, row)
+            if reason:
+                self.logger.error(f"{title}: {device.name} was not restarted, because {reason}.")
+                return
+            last = self._reg("ap_restart_at").get(key)
+            now = self._now()
+            if last is not None and now - last < AP_RESTART_WAIT_SECONDS:
+                wait = AP_RESTART_WAIT_SECONDS - (now - last)
+                self.logger.warning(f"{title}: {device.name} was asked to restart less than "
+                                    f"{minutes_text(AP_RESTART_WAIT_SECONDS)} ago, so it was not "
+                                    f"asked again. Try again in {minutes_text(max(60, wait))}.")
+                return
         try:
-            ok, msg = session.command(device.address, cmd, **extra)
+            result = session.command(device.address, cmd, **extra)
         except UniFiLoginRefused as err:
             self._login_refused(controller, cache, err)
-            self.logger.error(f"{device.name}: '{cmd}' was not sent, because the controller "
-                              f"refused the sign-in.")
+            self.logger.error(f"{title}: nothing was sent to {device.name}, because the "
+                              f"controller refused the sign-in.")
             return
-        except UniFiError as err:
-            ok, msg = False, str(err)
-        if ok:
-            self.logger.info(f"{device.name}: '{cmd}' sent OK")
+        except UniFiSignInHeld as err:
+            self.logger.error(f"{title}: nothing was sent to {device.name}, because {err}.")
+            return
+        except Exception as err:        # command() sorts its own; this is a slip
+            result = None
+            outcome, msg = "unknown", f"the controller did not answer ({err}), so it may have acted"
+        if result is not None:
+            outcome, msg = write_outcome(result)
+        if cmd == "restart" and outcome in ("done", "unknown", "refused"):
+            self._reg("ap_restart_at")[key] = self._now()
+        if outcome == "done":
+            if cmd == "restart":
+                self.logger.info(f"{title}: {device.name} was told to restart. Its Wi-Fi drops "
+                                 f"for a minute or two, and the next check shows its uptime "
+                                 f"starting again.")
+            else:
+                self.logger.info(f"{title}: {device.name} was told to {doing}.")
+            self.next_update = 0.0
+        elif outcome == "unknown":
+            self.logger.warning(f"{title}: {device.name} was asked to {doing}, but {msg}. It was "
+                                f"not sent again; the next check shows what happened.")
+            self.next_update = 0.0
+        elif outcome == "not sent":
+            self.logger.error(f"{title}: nothing reached the controller for {device.name}, so "
+                              f"it cannot have acted ({msg}).")
         else:
-            self.logger.error(f"{device.name}: '{cmd}' failed — {msg}")
+            code = getattr(result, "code", "")
+            why = poe_ports.refusal_words(code) if code else msg
+            self.logger.error(f"{title}: {device.name} did not {doing}, because {why}.")
+
+    def _restart_refusal(self, controller, row):
+        """Why this access point must not be restarted, or '' when it may be."""
+        if not isinstance(row, dict) or not row:
+            return "the controller does not list it at the moment"
+        ip = str(row.get("ip") or "")
+        host = self._controller_host(controller)
+        if str(row.get("type") or "").lower() in GATEWAY_TYPES or (ip and ip == host):
+            return ("this is the router as well, so restarting it would take the internet "
+                    "and the controller down")
+        if _as_int(row.get("state"), -1) != 1:
+            return "the controller does not show it as connected at the moment"
+        return ""
 
     def action_restart_ap(self, action, device):
         self._ap_command(device, "restart")
@@ -2347,7 +2477,7 @@ class Plugin(indigo.PluginBase):
     def action_unlocate_ap(self, action, device):
         self._ap_command(device, "unset-locate")
 
-    # ── Client actions (v0.12.0): block, unblock, reconnect ────────────────
+    # -- Client actions (v0.12.0): block, unblock, reconnect ----------------------
 
     def action_block_client(self, action, device):
         self._client_command(device, "block")
@@ -2359,27 +2489,31 @@ class Plugin(indigo.PluginBase):
         self._client_command(device, "reconnect")
 
     def _my_macs(self):
-        """This Mac's own interface MACs, read once a run from the local system."""
+        """This Mac's own interface MACs, read from the local system. Kept for
+        the run once found; v0.12.1: an empty answer is not kept, so a failed
+        read is tried again rather than switching the guard off for good."""
         found = self._reg("_my_macs_found")
-        if "macs" not in found:
+        if not found.get("macs"):
             found["macs"] = client_control.local_macs()
         return found["macs"]
 
     def _my_addresses(self, controller):
-        """This Mac's own addresses, found once for each controller a run."""
+        """This Mac's own addresses, found once for each controller a run (an
+        empty answer is asked again next time, v0.12.1)."""
         found = self._reg("_my_addrs")
-        if controller.id not in found:
-            try:
-                host = self._resolve_creds(controller)[0]
-            except Exception:
-                host = ""
-            found[controller.id] = client_control.local_addresses(host)
+        if not found.get(controller.id):
+            found[controller.id] = client_control.local_addresses(self._controller_host(controller))
         return found[controller.id]
 
     def _client_command(self, device, kind):
         """Send Block, Unblock or Reconnect for one WiFi Client device, after
         the checks. Never signs in during a refused-sign-in wait, and never
-        sends to a controller that is not answering."""
+        sends to a controller that is not answering.
+
+        v0.12.1 (review 16-12-2026): a lost reply is "may have", arms the
+        once-a-minute wait and is read back, never sent again blind; a block is
+        refused when this Mac's own addresses cannot be read, and for the
+        client at the controller's own address."""
         title = {"block": "Block Client", "unblock": "Unblock Client",
                  "reconnect": "Reconnect Client"}[kind]
         controller_id = self.client_devices.get(device.id)
@@ -2408,13 +2542,14 @@ class Plugin(indigo.PluginBase):
             reason = client_control.block_refusal(mac, row or known,
                                                   set(cache.get("devices_by_mac") or {}),
                                                   self._my_addresses(controller),
-                                                  self._my_macs())
+                                                  self._my_macs(),
+                                                  self._controller_host(controller))
         elif kind == "reconnect":
             reason = client_control.reconnect_refusal(row)
         else:
             reason = ""
         if reason:
-            self.logger.error(f"{title}: {device.name} was not sent, because {reason}.")
+            self.logger.error(f"{title}: nothing was sent for {device.name}, because {reason}.")
             return
         key = (mac, kind)
         now = self._now()
@@ -2425,39 +2560,64 @@ class Plugin(indigo.PluginBase):
             return
         self._note_unproven("client")
         try:
-            ok, msg = session.station_command(mac, client_control.command_words(kind))
+            result = session.station_command(mac, client_control.command_words(kind))
         except UniFiLoginRefused as err:
             self._login_refused(controller, cache, err)
-            self.logger.error(f"{title}: {device.name} was not sent, because the controller "
-                              f"refused the sign-in.")
+            self.logger.error(f"{title}: nothing was sent for {device.name}, because the "
+                              f"controller refused the sign-in.")
             return
-        except UniFiError as err:
-            ok, msg = False, str(err)
-        if not ok:
-            self.logger.error(f"{title}: {device.name} failed -- {msg}")
+        except UniFiSignInHeld as err:
+            self.logger.error(f"{title}: nothing was sent for {device.name}, because {err}.")
+            return
+        except Exception as err:        # station_command sorts its own; this is a slip
+            result = None
+            outcome, msg = "unknown", f"the controller did not answer ({err}), so it may have acted"
+        if result is not None:
+            outcome, msg = write_outcome(result)
+        if outcome == "not sent":
+            self.logger.error(f"{title}: nothing reached the controller for {device.name}, so "
+                              f"it cannot have acted ({msg}).")
+            return
+        if outcome == "refused":
+            code = getattr(result, "code", "")
+            why = poe_ports.refusal_words(code) if code else msg
+            self.logger.error(f"{title} failed for {device.name}, because {why}.")
             return
         self._reg("client_cmd_at")[key] = self._now()
         self.next_update = 0.0
         if kind == "reconnect":
+            if outcome == "unknown":
+                self.logger.warning(f"{title}: {device.name} was told to drop off and rejoin, "
+                                    f"but {msg}. It was not sent again; watch its status.")
+                return
             self.logger.info(f"{title}: {device.name} was told to drop off and rejoin. The "
                              f"controller says yes whether or not it was on Wi-Fi, so watch "
                              f"its status to see it happen.")
             return
         cache["known_at"] = 0           # read the controller's records again at the next check
-        self._say_block_result(device, session, cache, mac, kind == "block", title)
+        if outcome == "unknown":
+            self.logger.warning(f"{title}: the controller may have acted for {device.name}, "
+                                f"because {msg}. It was not sent again; the plugin reads its "
+                                f"records back to see.")
+        self._say_block_result(device, session, cache, mac, kind == "block", title,
+                               sure=(outcome == "done"))
 
-    def _say_block_result(self, device, session, cache, mac, want_blocked, title):
+    def _say_block_result(self, device, session, cache, mac, want_blocked, title, sure=True):
         """Read the controller's record of this client back, and say whether it
-        now shows what was asked. A yes from the controller is not the proof."""
+        now shows what was asked. A yes from the controller is not the proof.
+        v0.12.1: the read waits ACTION_READ_SECONDS at most (it runs on the
+        callback thread), and after a lost reply (sure False) a record that
+        does not show it reads as "not done, as far as can be seen"."""
         try:
-            rows = session.get_known_clients()
+            rows = session.get_known_clients(read_timeout=ACTION_READ_SECONDS)
         except UniFiLoginRefused as err:
             controller = indigo.devices[self.client_devices.get(device.id)]
             self._login_refused(controller, cache, err)
             return
         except Exception as err:
-            self.logger.info(f"{title}: the controller said yes for {device.name}, but its "
-                             f"records could not be read back to check ({err}).")
+            said = "the controller said yes" if sure else "the controller's answer was lost"
+            self.logger.info(f"{title}: {said} for {device.name}, but its records could not "
+                             f"be read back to check ({err}). The next check reads them again.")
             return
         cache["known_clients"] = {str(r.get("mac") or "").lower(): r
                                   for r in rows if isinstance(r, dict) and r.get("mac")}
@@ -2465,9 +2625,13 @@ class Plugin(indigo.PluginBase):
         word = "blocked" if want_blocked else "no longer blocked"
         if flag is want_blocked:
             self.logger.info(f"{title}: {device.name} is now {word} on the controller.")
-        else:
+        elif sure:
             self.logger.warning(f"{title}: the controller said yes for {device.name}, but its "
                                 f"records do not yet show it {word}. Check in UniFi Network.")
+        else:
+            self.logger.warning(f"{title}: the controller's records do not show {device.name} "
+                                f"{word}, so as far as can be seen it was not done. It can be "
+                                f"sent again in {minutes_text(CLIENT_COMMAND_WAIT_SECONDS)}.")
 
     def validateActionConfigUi(self, valuesDict, typeId, devId):
         if typeId == "powerCyclePoePort":
@@ -2486,44 +2650,93 @@ class Plugin(indigo.PluginBase):
         return (True, valuesDict)
 
     def action_set_tx_power(self, action, device):
-        """v0.9.0: set one band's transmit power on this AP, then poll at once."""
-        props = action.props
-        radio = props.get("band", "ng")
-        mode = props.get("powerMode", "auto")
+        """v0.9.0: set one band's transmit power on this AP, then poll at once.
+
+        v0.12.1 (review 16-12-2026): like the other writes, nothing is sent to
+        a controller that is not answering, and this never signs in; one band
+        of one access point is changed at most once in TX_POWER_WAIT_SECONDS; a
+        call with no band or power mode (a script) is refused rather than given
+        defaults; the reads ask for this one access point with a short wait;
+        and a change the controller took but that could not be read back is
+        said as such, not as "not changed"."""
+        props = getattr(action, "props", None) or {}
+        radio = str(props.get("band") or "").strip()
+        mode = str(props.get("powerMode") or "").strip()
+        title = "Set Access Point Transmit Power"
+        if radio not in RADIO_NAMES or not mode:
+            self.logger.error(f"{title}: nothing was sent for {device.name}, because the action "
+                              f"does not say which band and power mode to set.")
+            return
         power = props.get("customDbm") if mode == "custom" else None
         band = RADIO_NAMES.get(radio, radio)
         controller_id = self.ap_devices.get(device.id)
         cache = self.controllers.get(controller_id)
         if cache is None:
-            self.logger.error(f"{device.name}: no controller bound, so the {band} power was not changed")
-            return
-        ap_id = (cache.get("devices_by_mac", {}).get(device.address) or {}).get("_id")
-        if not ap_id:
-            self.logger.error(f"{device.name}: the controller has not reported this access point yet, "
-                              f"so the {band} power was not changed")
+            self.logger.error(f"{device.name}: no controller bound, so the {band} power was not changed.")
             return
         controller = indigo.devices[controller_id]
         refused = self._refused_words(controller, cache)
         if refused:
             self.logger.error(f"{device.name}: the {band} power was not changed, because {refused}.")
             return
+        session = cache.get("session")
+        if not cache.get("poll_ok") or session is None:
+            self.logger.error(f"{device.name}: the {band} power was not changed, because "
+                              f"{controller.name} is not answering at the moment.")
+            return
+        ap_id = (cache.get("devices_by_mac", {}).get(device.address) or {}).get("_id")
+        if not ap_id:
+            self.logger.error(f"{device.name}: the controller has not reported this access point yet, "
+                              f"so the {band} power was not changed.")
+            return
+        key = (str(device.address or "").lower(), radio)
+        now = self._now()
+        last = self._reg("tx_power_at").get(key)
+        if last is not None and now - last < TX_POWER_WAIT_SECONDS:
+            wait = TX_POWER_WAIT_SECONDS - (now - last)
+            self.logger.warning(f"{device.name}: the {band} power was changed less than "
+                                f"{minutes_text(TX_POWER_WAIT_SECONDS)} ago, so it was not changed "
+                                f"again. Try again in {minutes_text(max(60, wait))}.")
+            return
         try:
-            session = self._session_for(controller)
-            ok, msg = session.set_radio_tx_power(ap_id, radio, mode, power)
+            result = session.set_radio_tx_power(ap_id, radio, mode, power, mac=device.address)
         except UniFiLoginRefused as err:
             self._login_refused(controller, cache, err)
             self.logger.error(f"{device.name}: the {band} power was not changed, because the "
                               f"controller refused the sign-in.")
             return
-        except Exception as err:
-            ok, msg = False, str(err)
-        if ok:
-            self.logger.info(f"{device.name}: {band} transmit power {msg}")
+        except UniFiSignInHeld as err:
+            self.logger.error(f"{device.name}: the {band} power was not changed, because {err}.")
+            return
+        except Exception as err:        # the API sorts its own; this is a slip
+            result = None
+            outcome, msg = "unknown", f"the controller did not answer ({err}), so it may have taken it"
+        if result is not None:
+            outcome, msg = write_outcome(result)
+        msg = msg.rstrip(". ")
+        refusal = getattr(result, "refusal", None)
+        if refusal is not None:
+            self._login_refused(controller, cache, refusal)
+        if outcome not in ("unchanged", "would change", "not sent"):
+            self._reg("tx_power_at")[key] = self._now()
+        if outcome == "done":
+            self.logger.info(f"{device.name}: {band} transmit power {msg}.")
+            self.next_update = 0.0
+        elif outcome == "unchanged":
+            self.logger.info(f"{device.name}: {band} transmit power {msg}.")
+        elif outcome in ("unknown", "unconfirmed"):
+            self.logger.warning(f"{device.name}: the {band} transmit power was probably changed to "
+                                f"{describe_tx_power(mode, power)}, but {msg}. It was not sent "
+                                f"again; the next check shows it.")
+            self.next_update = 0.0
+        elif outcome == "not stored":
+            self.logger.error(f"{device.name}: the {band} transmit power was sent, but {msg}.")
             self.next_update = 0.0
         else:
-            self.logger.error(f"{device.name}: {band} transmit power not changed -- {msg}")
+            self.logger.error(f"{device.name}: the {band} transmit power was not changed, because "
+                              f"{msg}.")
 
-    # ── Power Cycle PoE Port (v0.11.0) ─────────────────────────────────────
+    # -- Power Cycle PoE Port (v0.11.0) -------------------------------------------
 
     def _dialog_controller_id(self, valuesDict):
         """The controller chosen in the dialog, or the only one there is."""
@@ -2552,7 +2765,7 @@ class Plugin(indigo.PluginBase):
         if not row:
             return [(POE_NO_PORT, "- choose a device first -")]
         clients = list((cache.get("clients_by_mac") or {}).values())
-        return poe_ports.port_menu(row, clients)
+        return poe_ports.port_menu(row, clients, cache.get("devices_by_mac"))
 
     def _validate_poe_cycle(self, valuesDict):
         """Field errors for the Power Cycle PoE Port dialog, {} when it is fine."""
@@ -2574,10 +2787,23 @@ class Plugin(indigo.PluginBase):
             # The controller has not answered since the plugin started. The
             # action checks again when it runs, so the choice is kept.
             return errors
-        reason = poe_ports.power_cycle_refusal(row, valuesDict.get("portIdx"))
+        reason = self._poe_refusal(controller_id, cache, row, valuesDict.get("portIdx"))
         if reason:
             errors["portIdx"] = f"This port cannot be power-cycled: {reason}."
         return errors
+
+    def _poe_refusal(self, controller_id, cache, row, idx):
+        """poe_ports.power_cycle_refusal with what the plugin knows: the other
+        UniFi devices (a port feeding a switch or gateway is refused), the
+        clients, and this Mac's own addresses (v0.12.1)."""
+        try:
+            controller = indigo.devices[controller_id]
+            mine, own = self._my_addresses(controller), self._my_macs()
+        except Exception:
+            mine, own = set(), set()
+        return poe_ports.power_cycle_refusal(row, idx, cache.get("devices_by_mac"),
+                                             list((cache.get("clients_by_mac") or {}).values()),
+                                             mine, own)
 
     def _recent_poe_requests(self, key, now):
         recent = [t for t in self.poe_requests.get(key, []) if now - t < 24 * 3600]
@@ -2631,7 +2857,7 @@ class Plugin(indigo.PluginBase):
         if idx is None:
             self.logger.error(f"{title}: no port is chosen for {where}, so nothing was sent.")
             return
-        reason = poe_ports.power_cycle_refusal(row, idx)
+        reason = self._poe_refusal(controller_id, cache, row, idx)
         if reason:
             self.logger.error(f"{title}: port {idx} on {where} was not power-cycled, because {reason}.")
             return
@@ -2654,8 +2880,8 @@ class Plugin(indigo.PluginBase):
             return
 
         clients = list((cache.get("clients_by_mac") or {}).values())
-        on_it = poe_ports.join_words(poe_ports.clients_on_port(clients, mac, idx))
-        before = self._poe_before(session, cache, row, mac, idx, clients)
+        on_it = poe_ports.join_words(poe_ports.fed_names(clients, cache.get("devices_by_mac"), mac, idx))
+        before = self._poe_before(session, cache, row, mac, idx, clients, controller_id)
         if isinstance(before, str):
             self.logger.error(f"{title}: port {idx} on {where} was not power-cycled, because "
                               f"{before}.")
@@ -2701,7 +2927,7 @@ class Plugin(indigo.PluginBase):
                                 "dropped": "", "maybe": "", "seen_poll": False, "back": True}
         self.next_update = min(self.next_update, sent_at + POE_FIRST_LOOK_SECONDS)
 
-    def _poe_before(self, session, cache, row, mac, idx, clients):
+    def _poe_before(self, session, cache, row, mac, idx, clients, controller_id=None):
         """The port as it is just before the request, or the reason (a str) it
         must not be sent after all.
 
@@ -2722,7 +2948,7 @@ class Plugin(indigo.PluginBase):
             self.logger.debug(f"Power Cycle PoE Port: fresh read of {mac} failed ({err}); "
                               f"using the last check's reading")
         if isinstance(fresh, dict) and poe_ports.find_port(fresh, idx) is not None:
-            reason = poe_ports.power_cycle_refusal(fresh, idx)
+            reason = self._poe_refusal(controller_id, cache, fresh, idx)
             if reason:
                 return reason
             return poe_ports.port_snapshot(fresh, idx, clients, read_from, self._now())
@@ -2907,7 +3133,7 @@ class Plugin(indigo.PluginBase):
                     self.logger.info(f"  {name}: OK")
         return True
 
-    # ── config WRITE menu actions (v0.7.0) ─────────────────────────────────
+    # -- config WRITE menu actions (v0.7.0) ---------------------------------------
 
     def _each_controller(self):
         """Yield (indigo controller device, live UniFiSession) for each one.
@@ -2930,7 +3156,7 @@ class Plugin(indigo.PluginBase):
                 self._login_refused(dev, cache, err)
                 continue
             except Exception as err:
-                self.logger.error(f"{dev.name}: cannot reach the controller — {err}")
+                self.logger.error(f"{dev.name}: cannot reach the controller ({err}).")
                 continue
             yield dev, session
 
@@ -2948,6 +3174,37 @@ class Plugin(indigo.PluginBase):
                 f"access point. 2.4 GHz has none at all, and for 5 and 6 GHz it is set on "
                 f"each Wi-Fi network in the UniFi Network app.")
 
+    def _min_rssi_target(self, valuesDict):
+        """(target dBm, band) from the menu dialog, or None after logging why
+        (v0.12.1: the range is checked here, for the preview and the apply
+        alike, so a value the preview takes cannot fail on every AP later)."""
+        raw = str((valuesDict or {}).get("minRssi", "-70")).strip()
+        try:
+            target = int(raw)
+        except (TypeError, ValueError):
+            self.logger.error(f'Minimum RSSI must be a whole number of dBm, such as -70, not "{raw[:20]}".')
+            return None
+        if target > 0:
+            target = -target
+        if not MIN_RSSI_LOWEST <= target <= MIN_RSSI_HIGHEST:
+            self.logger.error(f"Minimum RSSI must be from {MIN_RSSI_LOWEST} to {MIN_RSSI_HIGHEST} "
+                              f"dBm, and {target} is not.")
+            return None
+        band = str((valuesDict or {}).get("band") or "ng")
+        if band not in RADIO_NAMES:
+            self.logger.error(f'The band "{band[:10]}" is not one the plugin knows.')
+            return None
+        return target, band
+
+    def _min_rssi_controllers(self, valuesDict):
+        """_each_controller, limited to the one chosen in the dialog when it
+        has a controller menu (v0.12.1; no choice means every controller)."""
+        chosen = _as_int((valuesDict or {}).get("unifi_controller"), 0)
+        for dev, session in self._each_controller():
+            if chosen and dev.id != chosen:
+                continue
+            yield dev, session
+
     def menu_preview_min_rssi(self, valuesDict=None, typeId=None):
         """Show what setting a min-RSSI would do, WITHOUT sending anything.
 
@@ -2956,19 +3213,22 @@ class Plugin(indigo.PluginBase):
         would have disconnected eight clients here, the Sigenergy inverter and a
         Zigbee repeater among them. Nobody should apply this setting without
         first seeing that list.
-        """
-        try:
-            target = int(str((valuesDict or {}).get("minRssi", "-70")).strip())
-        except (TypeError, ValueError):
-            self.logger.error("Minimum RSSI must be a number, e.g. -70")
-            return False
-        if target > 0:
-            target = -target
-        band = str((valuesDict or {}).get("band", "ng"))
 
-        self.logger.info(f"===== Minimum RSSI preview: {band} at {target} dBm =====")
-        total = 0
-        for dev, session in self._each_controller():
+        v0.12.1 (review 16-12-2026): it says it is safe only when at least one
+        controller was read, and a client with no signal figure is listed on
+        its own instead of being read as 0 dBm.
+        """
+        chosen = self._min_rssi_target(valuesDict)
+        if chosen is None:
+            return False
+        target, band = chosen
+        band_words = RADIO_NAMES.get(band, band)
+
+        self.logger.info(f"Minimum RSSI preview: what a minimum of {target} dBm on "
+                         f"{band_words} would do.")
+        total = read = 0
+        unknown = []
+        for dev, session in self._min_rssi_controllers(valuesDict):
             try:
                 aps = {str(d.get("mac", "")).lower(): d for d in session.get_devices()}
                 clients = session.get_clients()
@@ -2976,54 +3236,71 @@ class Plugin(indigo.PluginBase):
                 self._menu_login_refused(dev, err)
                 continue
             except Exception as err:
-                self.logger.error(f"{dev.name}: {err}")
+                self.logger.error(f"{dev.name}: it could not be read for the preview ({err}).")
                 continue
+            read += 1
             casualties = []
             for c in clients:
-                if c.get("is_wired") or (c.get("radio") or "") != band:
+                if not isinstance(c, dict) or c.get("is_wired") or (c.get("radio") or "") != band:
                     continue
+                name = c.get("name") or c.get("hostname") or c.get("mac") or "a client"
+                ap = aps.get(str(c.get("ap_mac", "")).lower(), {}).get("name", "an unnamed access point")
+                raw = c.get("rssi_dbm") if c.get("rssi_dbm") is not None else c.get("signal")
                 try:
-                    sig = int(c.get("rssi_dbm") or c.get("signal") or 0)
+                    sig = int(raw)
                 except (TypeError, ValueError):
+                    unknown.append(f"{name} (on {ap})")
                     continue
                 if sig <= target:
-                    ap = aps.get(str(c.get("ap_mac", "")).lower(), {}).get("name", "?")
-                    casualties.append((sig, c.get("name") or c.get("hostname") or c.get("mac"), ap))
+                    casualties.append((sig, name, ap))
             total += len(casualties)
             for sig, name, ap in sorted(casualties):
-                self.logger.warning(f"    WOULD DISCONNECT  {sig:>4} dBm  {name}  (on {ap})")
+                self.logger.warning(f"    {name} on {ap} would be disconnected: its signal is {sig} dBm.")
             refusal = self._min_rssi_refusal(dev, session)
             if refusal:
                 self.logger.info(f"    {refusal} Apply Minimum RSSI cannot set it there.")
-        if total == 0:
-            self.logger.info(f"    nothing currently sits at or below {target} dBm — safe to apply")
-        else:
-            self.logger.warning(f"    {total} client(s) would be disconnected at {target} dBm")
-        self.logger.info("===== preview only — nothing was changed =====")
+        if unknown:
+            self.logger.warning(f"    The controller gives no signal figure for "
+                                f"{poe_ports.join_words(unknown)}, so the preview cannot say "
+                                f"whether {'it' if len(unknown) == 1 else 'they'} would be disconnected.")
+        if read == 0:
+            self.logger.warning("    No controller could be read, so the preview cannot say what "
+                                "this setting would do.")
+        elif total == 0 and not unknown:
+            self.logger.info(f"    No client sits at or below {target} dBm, so none would be "
+                             f"disconnected at the moment.")
+        elif total:
+            self.logger.warning(f"    {total} client{'s' if total != 1 else ''} would be "
+                                f"disconnected at {target} dBm.")
+        self.logger.info("Minimum RSSI preview: nothing was changed.")
         return True
 
     def menu_apply_min_rssi(self, valuesDict=None, typeId=None):
         """Apply a min-RSSI to every AP radio on the chosen band.
 
         Read-modify-write per AP, and each write is read back before it is
-        called a success — a 200 from the controller means the document was
+        called a success: a 200 from the controller means the document was
         accepted, not that the field was stored.
-        """
-        try:
-            target = int(str((valuesDict or {}).get("minRssi", "-70")).strip())
-        except (TypeError, ValueError):
-            self.logger.error("Minimum RSSI must be a number, e.g. -70")
-            return False
-        if target > 0:
-            target = -target
-        band    = str((valuesDict or {}).get("band", "ng"))
-        enable  = bool((valuesDict or {}).get("enable", True))
-        dry     = bool((valuesDict or {}).get("dryRun", False))
 
-        self.logger.info(f"===== Minimum RSSI {'DRY RUN' if dry else 'APPLY'}: "
-                         f"{band} -> {target} dBm, enabled={enable} =====")
-        ok_n = skip_n = fail_n = refused_n = 0
-        for dev, session in self._each_controller():
+        v0.12.1 (review 16-12-2026): the checkboxes are read with as_bool; a
+        call that does not say whether it is a dry run is one; a dry run's
+        closing line counts what would change; a change the controller took
+        but that could not be read back is counted on its own.
+        """
+        chosen = self._min_rssi_target(valuesDict)
+        if chosen is None:
+            return False
+        target, band = chosen
+        band_words = RADIO_NAMES.get(band, band)
+        values = valuesDict or {}
+        enable = _as_bool(values.get("enable", True), True)
+        dry = _as_bool(values.get("dryRun", True), True)
+
+        self.logger.info(f"Minimum RSSI {'dry run' if dry else 'apply'}: {band_words} at "
+                         f"{target} dBm, switched {'on' if enable else 'off'}.")
+        counts = {"done": 0, "unchanged": 0, "would change": 0, "unsure": 0, "failed": 0}
+        refused_n = 0
+        for dev, session in self._min_rssi_controllers(valuesDict):
             # v0.8.0: say so plainly, once, instead of an error per access point
             refusal = self._min_rssi_refusal(dev, session)
             if refusal:
@@ -3036,37 +3313,53 @@ class Plugin(indigo.PluginBase):
                 self._menu_login_refused(dev, err)
                 continue
             except Exception as err:
-                self.logger.error(f"{dev.name}: {err}")
+                self.logger.error(f"{dev.name}: it could not be read ({err}).")
                 continue
             for d in devices:
-                if d.get("type") not in ("uap", "udm"):
+                if not isinstance(d, dict) or d.get("type") not in ("uap", "udm"):
                     continue
                 if not any((r.get("radio") == band) for r in (d.get("radio_table") or [])):
                     continue
                 name = d.get("name") or d.get("mac")
                 try:
-                    ok, msg = session.set_radio_min_rssi(d.get("_id"), band, target,
-                                                         enabled=enable, dry_run=dry)
+                    result = session.set_radio_min_rssi(d.get("_id"), band, target,
+                                                        enabled=enable, dry_run=dry)
                 except UniFiLoginRefused as err:
                     self._menu_login_refused(dev, err)
-                    fail_n += 1
+                    counts["failed"] += 1
                     break
                 except Exception as err:
-                    ok, msg = False, str(err)
-                if ok and "nothing sent" in msg:
-                    skip_n += 1
-                    self.logger.info(f"    {name}: {msg}")
-                elif ok:
-                    ok_n += 1
-                    self.logger.info(f"    {name}: {msg}")
+                    result = (False, str(err))
+                outcome, msg = write_outcome(result)
+                msg = msg.rstrip(". ")
+                refusal_err = getattr(result, "refusal", None)
+                if refusal_err is not None:
+                    self._menu_login_refused(dev, refusal_err)
+                if outcome in ("done", "unchanged", "would change"):
+                    counts[outcome] += 1
+                    self.logger.info(f"    {name}: {msg}.")
+                elif outcome in ("unknown", "unconfirmed"):
+                    counts["unsure"] += 1
+                    self.logger.warning(f"    {name}: probably changed, but {msg}.")
                 else:
-                    fail_n += 1
-                    self.logger.error(f"    {name}: {msg}")
-        self.logger.info(f"===== {ok_n} changed, {skip_n} already correct, {fail_n} failed"
-                         + (f", {refused_n} controller(s) cannot take it" if refused_n else "")
-                         + " =====")
-        if fail_n:
-            self.logger.error("Some APs did not take the setting — see the lines above.")
+                    counts["failed"] += 1
+                    self.logger.error(f"    {name}: not changed, because {msg}.")
+                if refusal_err is not None:
+                    break
+        parts = []
+        if dry:
+            parts.append(f"{counts['would change']} would change")
+        else:
+            parts.append(f"{counts['done']} changed")
+        parts.append(f"{counts['unchanged']} already right")
+        if counts["unsure"]:
+            parts.append(f"{counts['unsure']} probably changed but not confirmed")
+        parts.append(f"{counts['failed']} failed")
+        if refused_n:
+            parts.append(f"{refused_n} controller{'s' if refused_n != 1 else ''} cannot take it")
+        self.logger.info(f"Minimum RSSI: {poe_ports.join_words(parts)}.")
+        if counts["failed"]:
+            self.logger.error("Some access points did not take the setting. See the lines above.")
         return True
 
     def testConnection(self, valuesDict=None, typeId=None):

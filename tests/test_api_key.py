@@ -228,10 +228,23 @@ def test_a_key_refused_on_a_later_read_falls_back_once_and_is_not_probed_again(m
 
 
 def test_a_key_refused_on_a_later_read_with_no_password_is_a_refusal(monkeypatch):
-    s, made, log = keyed(monkeypatch, Reply(403), user="", pw="")
+    # 401: the key itself is no longer taken, so with nothing else it is a refusal
+    s, made, log = keyed(monkeypatch, Reply(401), user="", pw="")
     with pytest.raises(API.UniFiLoginRefused) as err:
         s.get_devices()
-    assert err.value.api_key is True and err.value.status == 403
+    assert err.value.api_key is True and err.value.status == 401
+    assert not any(c[0] == "POST" for h in made for c in h.calls), "no blank password sent"
+
+
+def test_a_403_on_one_read_with_the_key_alone_fails_that_read_and_keeps_the_key(monkeypatch):
+    # review 16-12-2026, finding 50: one path the key will not open is not a
+    # refused sign-in, so it must not put a key-only controller on hold
+    s, made, log = keyed(monkeypatch, Reply(403), user="", pw="")
+    with pytest.raises(API.UniFiError) as err:
+        s.get_devices()
+    assert not isinstance(err.value, API.UniFiLoginRefused)
+    assert "API key" in str(err.value)
+    assert s.key_ok is True and s.auth_used == "API key"
     assert not any(c[0] == "POST" for h in made for c in h.calls), "no blank password sent"
 
 
