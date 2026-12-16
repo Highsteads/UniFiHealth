@@ -1301,7 +1301,16 @@ class UniFiSession:
         if not device_id:
             return WriteResult("not sent", "the controller gave no id for this device, so "
                                            "nothing was sent")
-        row = self._ap_row(device_id, site, mac)
+        # Audit 16-12-2026 (F5): a read before the change that goes wrong means
+        # nothing was sent, so no wait and no "may have". A refused or held
+        # sign-in still goes up, for the caller to handle as before.
+        try:
+            row = self._ap_row(device_id, site, mac)
+        except (UniFiLoginRefused, UniFiSignInHeld):
+            raise
+        except Exception as err:
+            return WriteResult("not sent", f"the device could not be read before the change "
+                                           f"({err}), so nothing was sent")
         if row is None:
             return WriteResult("not sent", "the controller does not list this device, so "
                                            "nothing was sent")

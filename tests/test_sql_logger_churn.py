@@ -165,7 +165,23 @@ def test_a_presence_device_skips_last_seen_epoch(monkeypatch):
     dev = _typed("unifiClient", 9)
     monkeypatch.setattr(MOD.indigo, "devices", {9: dev})   # the re-fetch returns it
     p.deviceStartComm(dev)
-    assert dev.sharedProps["sqlLoggerIgnoreStates"] == "lastSeenEpoch"
+    assert dev.sharedProps["sqlLoggerIgnoreStates"] == \
+        "lastSeenEpoch, connectedSeconds, rxRateKbps, txRateKbps"
+
+
+def test_a_gateway_device_skips_its_counting_states(monkeypatch):
+    """Audit 16-12-2026 (F1): the gateway's uptimes count up and its two
+    summaries carry a temperature, so each check would write a history row."""
+    p = plugin()
+    dev = _typed("unifiGateway", 11)
+    dev.states = {}
+    monkeypatch.setattr(MOD.indigo, "devices", {11: dev})
+    p._offer_status_request = lambda d: None
+    p._bound_controller = lambda d: 0
+    p._note_unproven = lambda name: None
+    p.deviceStartComm(dev)
+    skipped = [s.strip() for s in dev.sharedProps["sqlLoggerIgnoreStates"].split(",")]
+    assert skipped == ["uptimeSeconds", "wanUptimeSeconds", "gwSummary", "temperatureSummary"]
 
 
 def test_a_type_with_no_list_is_never_written():

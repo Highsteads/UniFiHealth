@@ -127,17 +127,17 @@
         </ConfigUI>
     </Action>
 
-    <Action id="ledOn" deviceFilter="self.unifiAP,self.unifiSwitch" uiPath="DeviceActions">
+    <Action id="ledOn" deviceFilter="self" uiPath="DeviceActions">
         <Name>Light On (access point or switch)</Name>
         <CallbackMethod>action_led_on</CallbackMethod>
     </Action>
 
-    <Action id="ledOff" deviceFilter="self.unifiAP,self.unifiSwitch" uiPath="DeviceActions">
+    <Action id="ledOff" deviceFilter="self" uiPath="DeviceActions">
         <Name>Light Off (access point or switch)</Name>
         <CallbackMethod>action_led_off</CallbackMethod>
     </Action>
 
-    <Action id="ledDefault" deviceFilter="self.unifiAP,self.unifiSwitch" uiPath="DeviceActions">
+    <Action id="ledDefault" deviceFilter="self" uiPath="DeviceActions">
         <Name>Light Follows the Site Setting (access point or switch)</Name>
         <CallbackMethod>action_led_default</CallbackMethod>
     </Action>
@@ -157,7 +157,7 @@
         <CallbackMethod>action_enable_ap</CallbackMethod>
     </Action>
 
-    <Action id="showRecord" deviceFilter="self.unifiAP,self.unifiSwitch,self.unifiGateway,self.unifiClient" uiPath="DeviceActions">
+    <Action id="showRecord" deviceFilter="self" uiPath="DeviceActions">
         <Name>Show This Device's Record in the Log</Name>
         <CallbackMethod>action_show_record</CallbackMethod>
     </Action>

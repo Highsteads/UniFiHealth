@@ -420,10 +420,13 @@ SQL_LOGGER_CHURN_STATES = ("wifiGenJson", "worstClientsJson", "rfJson")
 SQL_LOGGER_CHURN_BY_TYPE = {
     "unifiController": SQL_LOGGER_CHURN_STATES,
     "unifiAP":         ("uptimeSeconds", "clientsJson", "apSummary"),
-    "unifiClient":     ("lastSeenEpoch",),
+    # v0.14.0: connection time and Wi-Fi rates change at every check.
+    "unifiClient":     ("lastSeenEpoch", "connectedSeconds", "rxRateKbps", "txRateKbps"),
     # v0.12.0: the two text summaries change on most polls.
     "unifiSwitch":     ("uptimeSeconds", "swSummary"),
     "unifiPort":       ("portSummary",),
+    # v0.14.0: uptimes count up, and the two summaries carry a temperature.
+    "unifiGateway":    ("uptimeSeconds", "wanUptimeSeconds", "gwSummary", "temperatureSummary"),
 }
 
 
@@ -1407,6 +1410,7 @@ class Plugin(indigo.PluginBase):
                 device.stateListOrDisplayStateIdChanged()
             except Exception as err:
                 self.logger.debug(f"stateListOrDisplayStateIdChanged({device.name}): {err}")
+            self._keep_churn_out_of_sql_logger(device)
             if first:
                 self._note_unproven("gateway")
             self.next_update = 0.0
@@ -2205,9 +2209,18 @@ class Plugin(indigo.PluginBase):
         for item in joined:
             how = "on a cable" if item["wired"] else (
                 f"on {item['essid']}" if item["essid"] else "on Wi-Fi")
-            first = ", for the first time" if item["new"] else ""
-            self.logger.info(f"{controller.name}: {item['name']} joined the network {how}"
-                             f"{first}.")
+            # Audit 16-12-2026: a known device coming back (a phone home from
+            # work) is not news, so it is a debug line, and the controller's
+            # Last Client to Join states move only for a new device or one a
+            # Client Joined trigger asks for. Otherwise every phone's return
+            # rewrote them and wrote SQL Logger rows.
+            if item["new"]:
+                self.logger.info(f"{controller.name}: {item['name']} joined the network {how}, "
+                                 f"for the first time.")
+            else:
+                self.logger.debug(f"{controller.name}: {item['name']} joined the network {how}.")
+            if not (item["new"] or self._join_trigger_wants(controller.id, item)):
+                continue
             try:
                 controller.updateStatesOnServer([
                     {"key": "lastJoinedName", "value": item["name"]},
@@ -2218,6 +2231,17 @@ class Plugin(indigo.PluginBase):
                 self.logger.debug(f"{controller.name}: last joined states: {err}")
             self._fire_event("clientJoined", source_id=controller.id,
                              match=lambda props, item=item: network_events.join_wanted(props, item))
+
+    def _join_trigger_wants(self, controller_id, item):
+        """True when an enabled Client Joined trigger would run for this join."""
+        for trigger in list((getattr(self, "event_triggers", None) or {}).values()):
+            if getattr(trigger, "pluginTypeId", "") != "clientJoined":
+                continue
+            props = self._trigger_props(trigger)
+            if (network_events.wanted_device(props, controller_id)
+                    and network_events.join_wanted(props, item)):
+                return True
+        return False
 
     def _update_gateway(self, device):
         """v0.14.0: one gateway's states from the last poll. Read only. Offline
@@ -3600,6 +3624,20 @@ class Plugin(indigo.PluginBase):
         "enable":      ("Enable Access Point", "be enabled"),
     }
 
+    # Audit 16-12-2026 (F4): Indigo ANDs the parts of a deviceFilter, so the
+    # actions for more than one device type list all this plugin's devices
+    # ("self") and the type is checked here, in words, before anything else.
+    DEVICE_OP_TYPES = {
+        "locate": ("unifiSwitch",), "unlocate": ("unifiSwitch",),
+        "restart": ("unifiSwitch",),
+        "disable": ("unifiAP",), "enable": ("unifiAP",),
+        "led_on": ("unifiAP", "unifiSwitch"), "led_off": ("unifiAP", "unifiSwitch"),
+        "led_default": ("unifiAP", "unifiSwitch"),
+    }
+    TYPE_WORDS = {"unifiAP": "a UniFi Access Point device", "unifiSwitch": "a UniFi Switch device",
+                  "unifiGateway": "a UniFi Gateway device", "unifiClient": "a UniFi WiFi Client device"}
+    RECORD_TYPES = ("unifiAP", "unifiSwitch", "unifiGateway", "unifiClient")
+
     def _controller_id_of(self, device):
         for name in ("ap_devices", "switch_devices", "gateway_devices", "client_devices"):
             registry = self.__dict__.get(name) or {}
@@ -3635,6 +3673,12 @@ class Plugin(indigo.PluginBase):
             self.logger.error(f"{title}: nothing was sent to {device.name}, because "
                               f"{UniFiReadOnly()}.")
             return "not sent"
+        allowed = self.DEVICE_OP_TYPES.get(op, ())
+        if device.deviceTypeId not in allowed:
+            words = " or ".join(self.TYPE_WORDS[t] for t in allowed)
+            self.logger.error(f"{title}: {device.name} is not {words}, so nothing was sent. "
+                              f"Choose {words} in the action.")
+            return "not sent"
         self._note_unproven("devicecontrol")
         mac = str(device.address or "").lower()
         devices = cache.get("devices_by_mac") or {}
@@ -3656,9 +3700,13 @@ class Plugin(indigo.PluginBase):
                 self.logger.error(f"{title}: {device.name} was not restarted, because {reason}.")
                 return "refused here"
             if not known:
-                self.logger.info(f"{title}: the controller does not say which switch the "
-                                 f"computer running Indigo is on, so that check could not "
-                                 f"be made.")
+                # Audit 16-12-2026: refuse, as Block Client does, rather than
+                # restart a switch that might carry the plugin's own link.
+                self.logger.error(f"{title}: {device.name} was not restarted, because the "
+                                  f"controller does not say which switch the computer running "
+                                  f"Indigo is plugged into, so the plugin cannot rule out "
+                                  f"cutting itself off. Restart it from UniFi Network instead.")
+                return "refused here"
             wait_key, wait_for = ("restart", mac), DEVICE_RESTART_WAIT_SECONDS
         elif op == "disable":
             reason = device_control.disable_refusal(row, devices, clients, host,
@@ -3704,8 +3752,9 @@ class Plugin(indigo.PluginBase):
             waits[wait_key] = self._now()
         cut_words = f" This cuts off {cut} until it is back." if cut else ""
         if outcome in ("done", "unconfirmed"):
-            extra = (" The controller took it, but no longer lists the device to check."
-                     if outcome == "unconfirmed" else "")
+            # Audit 16-12-2026 (F6): the controller's own words, which cover a
+            # read-back that failed as well as a device no longer listed.
+            extra = (f" {msg[:1].upper()}{msg[1:]}." if outcome == "unconfirmed" and msg else "")
             self.logger.info(f"{title}: {device.name} was told to {doing}.{extra}{cut_words}")
             self.next_update = 0.0
         elif outcome == "unchanged":
@@ -4473,6 +4522,11 @@ class Plugin(indigo.PluginBase):
     def show_record(self, device):
         """Write the controller's record for one device to the Event Log, made
         safe to post (record_dump.mask). Returns True when one was written."""
+        if device.deviceTypeId not in self.RECORD_TYPES:
+            self.logger.error(f"Show Record: {device.name} is not an access point, switch, "
+                              f"gateway or client device, so it has no controller record. "
+                              f"Choose one of those.")
+            return False
         cache, row, what = self._record_row(device)
         if not cache.get("poll_ok"):
             self.logger.error(f"Show Record: {device.name}'s controller has not answered yet, "

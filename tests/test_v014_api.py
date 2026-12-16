@@ -254,6 +254,18 @@ def test_disable_then_enable_reads_back():
     assert s.session.puts[-1][1] == {"disabled": False}
 
 
+def test_a_failed_read_before_the_change_is_not_sent():
+    """Audit 16-12-2026 (F5): nothing was sent, so no wait and no 'may have'."""
+    s = session()
+
+    def broken(url, timeout=None, **k):
+        raise ConnectionError("connection reset")
+    s.session.get = broken
+    result = s.set_device_led(AP["_id"], AP["mac"], "off")
+    assert result.outcome == "not sent" and "could not be read before" in result.message
+    assert s.session.puts == []
+
+
 def test_a_lost_reply_is_may_have_and_is_not_resent():
     s = session()
 

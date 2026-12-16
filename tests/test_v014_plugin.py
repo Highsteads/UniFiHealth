@@ -172,6 +172,8 @@ def test_the_internet_line_fires_once_per_change_never_at_start(monkeypatch):
     extras(p, "error")                       # first reading after a start: down
     assert fired(p, "wanLost") == 0
     extras(p, "ok")
+    assert fired(p, "wanRestored") == 0      # one check is not enough
+    extras(p, "ok")
     assert fired(p, "wanRestored") == 1
     extras(p, "ok")
     extras(p, "warning")                     # says nothing either way
@@ -180,9 +182,32 @@ def test_the_internet_line_fires_once_per_change_never_at_start(monkeypatch):
     assert fired(p, "wanLost") == 0 and fired(p, "wanRestored") == 1
     extras(p, "error")
     extras(p, "error")
+    extras(p, "error")
     assert fired(p, "wanLost") == 1
     call = [c for c in p._fire_event.call_args_list if c.args == ("wanLost",)][0]
     assert call.kwargs["source_id"] == CTRL
+
+
+def test_one_bad_check_gives_no_lost_and_back_pair(monkeypatch):
+    """Audit 16-12-2026 (F8): a change counts only once it has held for two
+    checks in a row, so a single flap, or one bad poll, fires nothing."""
+    p = rig(monkeypatch)
+    p.controllers[CTRL]["session"].get_rogue_aps.return_value = []
+    for word in ("ok", "ok", "error", "ok", "ok", "error", "unknown", "error", "ok"):
+        extras(p, word)
+    assert fired(p, "wanLost") == 0 and fired(p, "wanRestored") == 0
+    extras(p, "error")
+    extras(p, "error")
+    assert fired(p, "wanLost") == 1 and fired(p, "wanRestored") == 0
+
+
+def test_the_line_memory_holds_a_pending_change_between_checks():
+    memory = {}
+    assert NE.wan_change(memory, "wan", "ok") is None
+    assert NE.wan_change(memory, "wan", "error") is None
+    assert memory["wan"] == "up" and memory["wan:pending"] == ("down", 1)
+    assert NE.wan_change(memory, "wan", "error") == "lost"
+    assert memory["wan"] == "down" and "wan:pending" not in memory
 
 
 def test_a_restarted_controller_device_starts_its_line_watch_again(monkeypatch):
@@ -197,6 +222,26 @@ def test_a_restarted_controller_device_starts_its_line_watch_again(monkeypatch):
 
 
 # -- firmware waiting ---------------------------------------------------------
+
+def test_a_firmware_trigger_naming_either_udr7_device_runs(monkeypatch):
+    """Audit 16-12-2026 (F9): a console that is the router has an access point
+    device and a gateway device; a trigger naming either must run."""
+    udr = dict(APROW, type="udm", upgradable=False)
+    apd = dev(41, "unifiAP", address=udr["mac"])
+    gwd = dev(60, "unifiGateway", address=udr["mac"])
+    p = rig(monkeypatch, apd, gwd, rows=[udr])
+    p.ap_devices = {41: CTRL}
+    p._reg("gateway_devices")[60] = CTRL
+    ran = real_fire(p, monkeypatch, Trig(1, "firmwareUpdateWaiting", eventDevice="41"),
+                    Trig(2, "firmwareUpdateWaiting", eventDevice="60"),
+                    Trig(3, "firmwareUpdateWaiting", eventDevice="99"),
+                    Trig(4, "firmwareUpdateWaiting", eventDevice="0"))
+    cache = p.controllers[CTRL]
+    p._watch_network_changes(p.ctrl, cache, [])
+    cache["devices_by_mac"][udr["mac"]]["upgradable"] = True
+    p._watch_network_changes(p.ctrl, cache, [])
+    assert sorted(ran) == [1, 2, 4]
+
 
 def test_firmware_waiting_fires_once_when_it_starts_never_on_the_first_answer(monkeypatch):
     ap = dev(41, "unifiAP", address=APROW["mac"])
@@ -235,6 +280,34 @@ def test_a_client_joining_fires_once_and_not_on_the_first_answer(monkeypatch):
     assert fired(p, "clientJoined") == 1
     assert p.ctrl.states["lastJoinedName"] == "Client 1"
     assert p.ctrl.states["lastJoinedEssid"] == "SSID"
+
+
+def test_a_known_client_returning_is_quiet(monkeypatch):
+    """Audit 16-12-2026 (F2): a known device coming back is a debug line, and
+    leaves the Last Client to Join states alone unless a trigger wants it."""
+    p = rig(monkeypatch)
+    p.event_triggers = {}
+    p.clock[0] = 1700000000.0            # the fixture's client is years old
+    cache = p.controllers[CTRL]
+    p._watch_network_changes(p.ctrl, cache, [])
+    p._watch_network_changes(p.ctrl, cache, [WIFI])
+    assert not any("joined" in c.args[0] for c in p.logger.info.call_args_list)
+    assert any("joined" in c.args[0] for c in p.logger.debug.call_args_list)
+    assert "lastJoinedName" not in p.ctrl.states
+    p.event_triggers = {1: Trig(1, "clientJoined", ssid="SSID", onlyNew=False)}
+    p._watch_network_changes(p.ctrl, cache, [])
+    p._watch_network_changes(p.ctrl, cache, [WIFI])
+    assert p.ctrl.states["lastJoinedName"] == "Client 1"
+
+
+def test_a_new_client_is_an_info_line(monkeypatch):
+    p = rig(monkeypatch)
+    p.event_triggers = {}
+    cache = p.controllers[CTRL]
+    p._watch_network_changes(p.ctrl, cache, [])
+    p._watch_network_changes(p.ctrl, cache, [dict(WIFI, first_seen=p.clock[0] - 5)])
+    assert any("for the first time" in c.args[0] for c in p.logger.info.call_args_list)
+    assert p.ctrl.states["lastJoinedNew"] is True
 
 
 def test_the_join_filter_minds_the_network_and_new_ones():
@@ -395,6 +468,10 @@ def control_rig(monkeypatch, rows=None, clients=None, **kw):
     p._reg("switch_devices")[50] = CTRL
     p.ap_devices = {41: CTRL}
     p._refused_words = lambda c, cache: ""
+    me = {"mac": "02:00:00:00:99:02", "ip": "192.168.1.161", "is_wired": True,
+          "sw_mac": "02:00:00:00:0c:77", "sw_port": 1}
+    p.controllers[CTRL]["clients_by_mac"].setdefault(me["mac"], me)
+    p._my_macs = lambda: {me["mac"]}
     p.session.command.return_value = ok()
     p.session.set_device_led.return_value = ok()
     p.session.set_device_disabled.return_value = ok()
@@ -409,8 +486,8 @@ def test_locate_a_switch_goes_through_devmgr(monkeypatch):
     p, sw, ap = control_rig(monkeypatch)
     assert p._device_command(sw, "locate") == "done"
     p.session.command.assert_called_once_with(SWROW["mac"], "set-locate")
-    assert p._device_command(ap, "unlocate") == "done"
-    assert p.session.command.call_args.args == (APROW["mac"], "unset-locate")
+    assert p._device_command(sw, "unlocate") == "done"
+    assert p.session.command.call_args.args == (SWROW["mac"], "unset-locate")
 
 
 def test_the_light_is_sent_with_the_devices_id_and_waits_a_minute(monkeypatch):
@@ -449,6 +526,40 @@ def test_restart_switch_is_refused_on_this_macs_path(monkeypatch):
     p.session.command.assert_not_called()
 
 
+def test_restart_switch_is_refused_when_this_macs_path_is_unknown(monkeypatch):
+    """Audit 16-12-2026 (F3): as Block Client does, an unknown path is a refusal."""
+    p, sw, ap = control_rig(monkeypatch)
+    p._my_macs = lambda: set()
+    assert p._device_command(sw, "restart") == "refused here"
+    assert "cannot rule out" in errors(p)[-1]
+    p.session.command.assert_not_called()
+
+
+def test_a_control_for_the_wrong_kind_of_device_is_refused_in_words(monkeypatch):
+    """Audit 16-12-2026 (F4): the light and record actions list every device of
+    this plugin, because Indigo ANDs filter parts, so the type is checked."""
+    p, sw, ap = control_rig(monkeypatch)
+    gwd = dev(60, "unifiGateway", address=GWROW["mac"], name="Router")
+    p._reg("gateway_devices")[60] = CTRL
+    assert p._device_command(gwd, "led_off") == "not sent"
+    assert "not a UniFi Access Point device or a UniFi Switch device" in errors(p)[-1]
+    assert p._device_command(ap, "restart") == "not sent"
+    assert p._device_command(sw, "disable") == "not sent"
+    p.session.set_device_led.assert_not_called()
+    p.session.command.assert_not_called()
+    ctrl_record = p.show_record(p.ctrl)
+    assert ctrl_record is False and "no controller record" in errors(p)[-1]
+
+
+def test_multi_type_actions_use_a_filter_indigo_can_list():
+    root = ET.parse(os.path.join(SERVER, "Actions.xml")).getroot()
+    for act in root.findall("Action"):
+        value = act.get("deviceFilter") or ""
+        assert "," not in value, act.get("id")
+    for aid in ("ledOn", "ledOff", "ledDefault", "showRecord"):
+        assert root.find(f"Action[@id='{aid}']").get("deviceFilter") == "self"
+
+
 def test_restart_switch_is_refused_when_other_switches_hang_from_it(monkeypatch):
     child = {"_id": "c1", "mac": "02:00:00:00:0c:09", "type": "usw", "name": "Loft Switch",
              "state": 1, "uplink": {"uplink_mac": SWROW["mac"]}}
@@ -477,6 +588,18 @@ def test_a_write_that_was_not_sent_does_not_start_the_wait(monkeypatch):
     p._device_command(sw, "restart")
     p.session.command.return_value = ok()
     assert p._device_command(sw, "restart") == "done"
+
+
+def test_an_unconfirmed_change_says_why_in_the_controllers_words(monkeypatch):
+    """Audit 16-12-2026 (F6): 'unconfirmed' covers a failed read-back too."""
+    p, sw, ap = control_rig(monkeypatch)
+    p.session.set_device_led.return_value = API.WriteResult(
+        "unconfirmed", "the controller took the change, but it could not be read back to "
+                       "check (timed out)")
+    assert p._device_command(ap, "led_off") == "unconfirmed"
+    line = p.logger.info.call_args_list[-1].args[0]
+    assert "could not be read back to check (timed out)" in line
+    assert "no longer lists" not in line
 
 
 def test_disabling_the_last_connected_access_point_is_refused(monkeypatch):
@@ -651,6 +774,19 @@ def test_the_record_dump_removes_secrets_and_masks_addresses():
     assert gw["wan1"]["ip"] == "203.0.x.x"
     assert gw["name"] == GWROW["name"]                 # names are kept
     assert gw["uptime"] == GWROW["uptime"]             # numbers are kept
+
+
+def test_the_record_dump_catches_the_shapes_the_audit_found():
+    """Audit 16-12-2026 (F7)."""
+    out = RD.mask({"key": "abc", "wifi_key": "abc", "pass": "abc", "keys": ["a"],
+                   "monkey_name": "kept", "mac": "AABBCCDDEEFF"})
+    assert out["key"] == out["wifi_key"] == out["pass"] == out["keys"] == RD.REMOVED
+    assert out["monkey_name"] == "kept"
+    assert out["mac"] == "AABBCCxxxxxx"
+    assert RD.mask_text("wan:2001:db8::1") == "wan:2001:x:x:x"
+    assert RD.mask_text("via2001:db8:0:0:1:2:3:4") == "via2001:x:x:x"
+    assert RD.mask_text("seen ::1 here") == "seen ::x here"
+    assert RD.mask_text("id 5f1a2b3c4d5e6f7a8b9c0d1e") == "id 5f1a2b3c4d5e6f7a8b9c0d1e"
 
 
 def test_the_record_dump_masks_ipv6_but_not_clock_times():

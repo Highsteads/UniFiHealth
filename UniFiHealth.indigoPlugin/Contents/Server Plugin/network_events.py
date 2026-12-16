@@ -38,16 +38,35 @@ def wan_state(word):
     return None
 
 
-def wan_change(memory, key, word):
+WAN_HOLD_CHECKS = 2
+
+
+def wan_change(memory, key, word, hold=WAN_HOLD_CHECKS):
     """"lost", "restored" or None. memory is a dict kept between checks;
-    the first reading with information only sets the starting point."""
+    the first reading with information only sets the starting point.
+    Audit 16-12-2026: a new state counts only once it has held for `hold`
+    checks in a row, so one bad poll or a flap of one check gives no
+    lost-and-back pair. A reading that says nothing either way (None)
+    breaks the run."""
     now = wan_state(word)
+    pending_key = f"{key}:pending"
     if now is None:
+        memory.pop(pending_key, None)
         return None
     before = memory.get(key)
-    memory[key] = now
-    if before is None or before == now:
+    if before is None:
+        memory[key] = now
         return None
+    if now == before:
+        memory.pop(pending_key, None)
+        return None
+    seen_state, seen_count = memory.get(pending_key) or (None, 0)
+    seen_count = seen_count + 1 if seen_state == now else 1
+    if seen_count < max(1, int(hold)):
+        memory[pending_key] = (now, seen_count)
+        return None
+    memory.pop(pending_key, None)
+    memory[key] = now
     return "lost" if now == "down" else "restored"
 
 

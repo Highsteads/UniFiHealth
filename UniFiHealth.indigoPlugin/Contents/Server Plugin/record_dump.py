@@ -31,16 +31,28 @@ PLACE_KEYS = ("latitude", "longitude", "lat", "lon", "lng", "gps", "geo",
 
 MAC_RE = re.compile(r"\b([0-9A-Fa-f]{2}[:-]){2}[0-9A-Fa-f]{2}([:-][0-9A-Fa-f]{2}){3}\b")
 IPV4_RE = re.compile(r"\b(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}\b")
-# A run of hex digits and colons; it is an IPv6 address when it has "::" or
+# A MAC written as twelve hex digits with no separators (some UniFi fields).
+BARE_MAC_RE = re.compile(r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{12}(?![0-9A-Fa-f])")
+# A run of hex groups and colons; it is an IPv6 address when it has "::" or
 # at least four colons, so a clock time such as 12:34:56 is left alone.
-HEX_COLON_RE = re.compile(r"(?<![0-9A-Za-z:])[0-9A-Fa-f:]*:[0-9A-Fa-f:]*(?![0-9A-Za-z:])")
+# Audit 16-12-2026: nothing before it stops a match, so an address joined to a
+# word ("wan:2001:db8::1", "via2001:db8::1") is still found; the first group
+# is at most four hex digits, so it starts where the address does.
+HEX_COLON_RE = re.compile(r"(?:[0-9A-Fa-f]{1,4}|(?<![0-9A-Fa-f:])(?=::))(?::[0-9A-Fa-f]{0,4}){2,7}"
+                          r"(?![0-9A-Fa-f])")
 
 MAX_CHARS = 60000
 
 
+# Audit 16-12-2026: a key named "key" (or ending "_key"/"-key", or "keys"),
+# and short password names, are secrets too.
+SECRET_NAME_RE = re.compile(r"(^|[_-])keys?$|^(pass|pwd|pin|wpa)$")
+
+
 def _secret_key(key):
     low = str(key).lower()
-    return low.startswith("x_") or any(word in low for word in SECRET_WORDS)
+    return (low.startswith("x_") or any(word in low for word in SECRET_WORDS)
+            or bool(SECRET_NAME_RE.search(low)))
 
 
 def _place_key(key):
@@ -58,6 +70,7 @@ def _mask_mac(match):
 def mask_text(text):
     """MACs, IPv4 and IPv6 addresses in a string, partly masked."""
     text = MAC_RE.sub(_mask_mac, text)
+    text = BARE_MAC_RE.sub(lambda m: m.group(0)[:6] + "xxxxxx", text)
     text = IPV4_RE.sub(lambda m: f"{m.group(1)}.{m.group(2)}.x.x", text)
     text = HEX_COLON_RE.sub(_mask_ipv6, text)
     return text
