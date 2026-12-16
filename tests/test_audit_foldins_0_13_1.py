@@ -16,7 +16,6 @@
 
 from unittest.mock import MagicMock
 
-import requests as real_requests
 
 import test_guide_faults as base
 import test_poe_power_cycle as poe
@@ -57,7 +56,7 @@ def test_a_write_403_signs_in_again_once_the_five_minutes_are_up(monkeypatch):
 
 def test_no_answer_to_the_key_check_falls_back_to_the_password(monkeypatch):
     s, net = w1.api(monkeypatch,
-                    dict(LOGIN, **{"/self/sites": real_requests.exceptions.ReadTimeout("slow"),
+                    dict(LOGIN, **{"/self/sites": TimeoutError("slow"),
                                    "stat/device": ok([])}),
                     api_key="KEY")
     s.logger = MagicMock()
@@ -74,7 +73,7 @@ def test_no_answer_to_the_key_check_falls_back_to_the_password(monkeypatch):
 
 
 def test_no_answer_to_the_key_check_with_the_key_alone_still_fails(monkeypatch):
-    s, net = w1.api(monkeypatch, {"/self/sites": real_requests.exceptions.ReadTimeout("slow")},
+    s, net = w1.api(monkeypatch, {"/self/sites": TimeoutError("slow")},
                     username="", password="", api_key="KEY")
     try:
         s.login()
