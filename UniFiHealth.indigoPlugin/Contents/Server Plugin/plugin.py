@@ -4,10 +4,11 @@
 # Description: UniFi Health - WiFi health, client/presence and a config audit
 #              for UniFi controllers (UDM/UDR + legacy). Read-mostly; cmd/devmgr
 #              actions for AP restart / locate and a PoE port power cycle.
-# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (0.7.3-0.9.3, 0.11.0-0.11.1); Claude Fable 5.2 (0.10.0-0.10.1); Claude Sonnet 5.5 (0.12.0)
+# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (0.7.3-0.9.3, 0.11.0-0.11.1); Claude Fable 5.2 (0.10.0-0.10.1); Claude Opus 5.5 (0.13.0); Claude Sonnet 5.5 (0.12.0)
 # Date:        10-12-2026
-# Version:     0.12.0
+# Version:     0.13.0
 #
+# v0.13.0 (16-12-2026): FIRST DEEP REVIEW, 102 FINDINGS FIXED (docs/changelog.md).
 # v0.12.0 (10-12-2026): SWITCHES, PORTS, CLIENT CONTROL AND API-KEY SIGN-IN.
 #   (1) New UniFi Switch device: one per switch, made like the access points
 #   (Auto-create switch devices, on by default; Discover also makes them),
@@ -372,7 +373,7 @@ UNPROVEN_WORDS = {
                "on the plugin's GitHub page."),
 }
 
-PLUGIN_VERSION = "0.12.0"
+PLUGIN_VERSION = "0.13.0"
 FOLDER_NAME = "UniFi Health"
 
 

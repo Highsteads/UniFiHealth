@@ -7,6 +7,30 @@ nav_order: 9
 
 The newest version is at the top.
 
+## 0.13.0 — 16 December 2026
+
+**The first deep review of the whole plugin: 102 faults found by six readers, each checked by a second reader, all put right but a few noted below.**
+
+- **Restart Access Point is refused on a console that is also the router** (a Dream Router or Dream Machine, or the controller's own address), because it would restart the internet and the controller too. It is refused for an access point that is not connected, and any one access point is restarted at most once in ten minutes. Locate still works on a console.
+- **A lost reply is not a failure.** When the controller's answer to a restart, block, unblock, reconnect, transmit power or minimum RSSI change is lost, the Event Log says it may have acted, the wait is started, and the plugin reads the result back instead of sending it again. A change the controller accepted but could not be read back says so, rather than "not changed".
+- **Transmit power** is changed at most once in five minutes per access point and band, reads only that access point, and never signs in from the action. **Client commands** keep their one-minute wait, and the PoE and client limits now survive a restart.
+- **Power Cycle PoE Port** names the access points and switches each port feeds, and refuses a port that feeds another switch or gateway, the switch's own uplink, or the port carrying this Mac. A switch the controller shows as not connected is refused.
+- **Blocking a client is refused** when the plugin cannot read this Mac's own addresses, and for the controller's own address. A new **Blocked State Known** state says whether **Blocked on the Controller** has been read yet.
+- **One bad reading no longer stops the check.** Each controller, access point, client, switch and port is checked on its own, with one warning per kind of fault. A controller answer that cannot be used counts as a failed check.
+- **An access point or switch that was offline stays off after a restart**, instead of reading On for the grace period and then reporting the old outage again.
+- **Missing readings are left alone**: signal, satisfaction, latency and gateway figures that the controller did not send are no longer written as 0, and a missing uptime is no longer taken as a reboot. Summaries read as sentences.
+- **Auto-remove** waits for three checks and half an hour, warns before deleting, keeps a device another object uses, and never acts on an empty list or an error answer.
+- **An error answer is an error.** A reply that says error, or has no list in it, is no longer read as an empty network.
+- **Sign-in:** a console on a port other than 443 works; host, port and Verify SSL are checked when you save; a wrong legacy password and an account that needs two-step verification are refusals in plain words; a single 403 no longer puts an API key on hold for good; the CSRF token is kept fresh and a refused write signs in again once.
+- **Save without configuring** leaves the controller quiet: its status reads Not configured, with no warning or Unreachable trigger at every check.
+- **Presence:** with no geofence, a phone has to be missing from two checks in a row before it counts as away.
+- **Triggers** that run at every check now say so in their names, and **WLAN Not OK** fires only on a real verdict on a site with access points.
+- **Settings:** numbers in the plugin's settings, the access point, client, switch and port dialogs, and the minimum RSSI menu items (now with a controller choice, a stated -94 to -60 dBm range and a dry run ticked to start with) are checked when you save.
+- **Neighbouring networks** are counted per band, and per access point where the controller says which one heard them. Roll-ups count only access points that are online and radios that are on.
+- SQL Logger is told to skip the switch and port summaries as well as the others.
+- **Built from the documents, not yet proven:** the single-device read, the refreshed CSRF token, the legacy and two-step refusals, the console's row type and the neighbour fields per band. None of these has been seen on a real controller yet; please tell me if one misbehaves.
+- **Left as it is:** the satisfaction trigger can still run from the geofence on the last check's reading (the guide says so).
+
 ## 0.12.0 — 10 December 2026
 
 **Switches and their ports, client block and reconnect, and signing in with an API key.** All of it is **built from the documents, not yet proven**: it follows the controller's documented fields and commands as other projects' tests record them, and none of it has been seen on this house's controller or switches yet. The Event Log says so once, the first time each part is used, and asks for a report.
