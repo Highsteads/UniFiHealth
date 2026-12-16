@@ -13,15 +13,25 @@ Every 60 seconds, or whatever you set in **Update frequency**, the plugin asks t
 
 It gives up after eight seconds if it cannot reach the controller at all.
 
-If the controller cannot be found, the controller device shows **Unreachable** and the Event Log has a warning at each check until it can. If the controller turns the username and password away, the device shows **Sign-in refused** and the plugin waits before it asks again: 5 minutes, then 10, 20, 40, and at most 60. A console locks an account after several wrong sign-ins, and asking every minute would keep that lock going. Nothing else signs in during that wait either: the actions, the minimum RSSI menu items and **Test Connection** send nothing and say why in the Event Log. Once the plugin is signed in, it waits up to 45 seconds for each answer, since a UDR7 sometimes takes 10 to 30 seconds to list its devices. A single check that gets no answer says nothing and the plugin tries again at the next check; a second in a row gives one warning in the Event Log. If three checks in a row get no answer, the controller device shows **Unreachable**, just as it does when the plugin cannot sign in. While the controller is not answering, the access point and UniFi WiFi Client devices keep what they last showed, with one exception: a phone with a geofence switch paired follows the switch, as the next section explains. When the controller answers again after that warning, the log says how many checks were missed.
+An answer only counts when it is a proper one. If the controller answers with an error inside it, or with no list where a list should be, the check counts as one with no answer. It is never read as a network with no devices, so it cannot make devices look gone or get them deleted.
 
-The plugin only reads from the controller, apart from the things you ask for yourself: restarting an access point, flashing its light, setting an access point's transmit power, power-cycling a PoE port, and the **Apply Minimum RSSI** menu item. While the controller is refusing sign-ins, none of them is sent, because each refused sign-in keeps the controller's lock going.
+A controller device saved without its address or sign-in details shows **Not configured** and is left alone, with one line in the Event Log saying what it needs. It is not an outage, so no trigger or Pushover message comes of it.
+
+A UniFi OS console reached on a port other than 443 works, and a mistyped port or address is caught when you save the controller device.
+
+If the controller cannot be found, the controller device shows **Unreachable** and the Event Log has a warning at each check until it can. If the controller turns the username and password away, the device shows **Sign-in refused**. So does an older controller that answers a wrong password with its own error, and an account that wants two-step verification, which the plugin cannot give. The plugin waits before it asks again: 5 minutes, then 10, 20, 40, and at most 60. A console locks an account after several wrong sign-ins, and asking every minute would keep that lock going. Nothing else signs in during that wait either: the actions, the minimum RSSI menu items and **Test Connection** send nothing and say why in the Event Log. Once the plugin is signed in, it waits up to 45 seconds for each answer, since a UDR7 sometimes takes 10 to 30 seconds to list its devices. A single check that gets no answer says nothing and the plugin tries again at the next check. A second in a row gives one warning in the Event Log. If three checks in a row get no answer, the controller device shows **Unreachable**, just as it does when the plugin cannot sign in. While the controller is not answering, the access point and UniFi WiFi Client devices keep what they last showed, with one exception: a phone with a geofence switch paired follows the switch, as the next section explains. When the controller answers again after that warning, or after it has shown **Unreachable**, the log says how many checks were missed and roughly how long it was gone.
+
+The plugin only reads from the controller, apart from the things you ask for yourself: restarting an access point, flashing its light, setting an access point's transmit power, power-cycling a PoE port (with **Power Cycle PoE Port** or **Power Cycle This Port (PoE)**), blocking, unblocking or reconnecting a client, and the **Apply Minimum RSSI** menu item. While the controller is refusing sign-ins, none of them is sent, because each refused sign-in keeps the controller's lock going. The actions are not sent while the controller is not answering its checks either.
+
+Each has a limit, so a trigger that fires over and over cannot keep hitting the same thing. An access point is restarted at most once in ten minutes. A band's transmit power on one access point is changed at most once in five minutes. Each client command is sent at most once a minute for a device. A PoE port is asked at most once in five minutes and four times a day. The PoE and client limits are kept in a small file in Indigo's Preferences folder, so restarting the plugin does not start them again.
+
+When the controller's reply to a command or a setting is lost on the way back, the plugin cannot know whether it acted. The Event Log says it **may have**, and the plugin reads back what happened at the next check, or straight away for a setting. It never sends the command again blind, because sending a restart or a power cycle twice is worse than not knowing for a minute.
 
 ## Keeping the list of access points in step
 
 After each check, the plugin creates a device for any access point that does not have one yet, and files it in the **UniFi Health** folder. Each time the plugin starts it also moves all of its devices into that folder, creating the folder if it has gone.
 
-When you remove an access point from UniFi — you forget it, or replace it — the plugin deletes its Indigo device, but only after it has been missing from three checks in a row, so one odd answer from the controller cannot delete anything. An access point that is simply switched off stays in the controller's list, so its device is never deleted.
+When you remove an access point or a switch from UniFi — you forget it, or replace it — the plugin deletes its Indigo device, but only after it has been missing from three checks in a row and for at least half an hour, so one odd answer from the controller cannot delete anything. An answer that lists no devices at all is never taken as everything gone, and an answer the controller sends with an error in it counts as no answer. An access point that is simply switched off stays in the controller's list, so its device is never deleted. Port devices are never deleted by the plugin.
 
 If a trigger, schedule, action group or control page still uses the device, the plugin leaves it in place instead. The Event Log says once what still uses it, and the device's summary reads **Removed from controller (still referenced)**. Delete it yourself once nothing uses it.
 
@@ -29,9 +39,9 @@ You can turn both of these off in the plugin's settings.
 
 ## Switches, ports and client control
 
-From 0.12.0 the plugin makes a **UniFi Switch** device for each switch, the same way as for access points, and keeps it with the same grace time before it reads off. A **UniFi Switch Port** device reads one port from the switch's own record each check. Its link is **up**, **down** or **unknown**. A port trigger runs only on a change between **up** and **down**: the first reading, a plugin restart, and the switch itself dropping off the controller (when every port would otherwise seem to fall) run nothing.
+From 0.12.0 the plugin makes a **UniFi Switch** device for each switch, the same way as for access points, and keeps it with the same grace time before it reads off. A **UniFi Switch Port** device reads one port from the switch's own record each check. Its link is **up**, **down** or **unknown**. A port trigger runs only on a change between **up** and **down**: the first reading, a plugin restart, and the switch itself dropping off the controller (when every port would otherwise seem to fall) run nothing. While a switch is inside the **AP offline grace** time, for a restart or a firmware upgrade, its ports keep their last readings and only their summaries say why. When you point a port device at another switch or port, its link starts again as **unknown**, so the first reading of the new port runs no trigger either.
 
-**Block Client**, **Unblock Client** and **Reconnect Client** send the controller's own client commands. The controller says yes whether or not it acts, so after a block or unblock the plugin reads the controller's records of every client it has seen (the only place a blocked device shows, because a blocked device is not connected) and says whether they now show the change. That read happens every five minutes, only while a UniFi WiFi Client device exists, and a failed read never stops a check. A client that is a UniFi device, or the computer running Indigo (found by its network address), is never blocked.
+**Block Client**, **Unblock Client** and **Reconnect Client** send the controller's own client commands. The controller says yes whether or not it acts, so after a block or unblock the plugin reads the controller's records of every client it has seen (the only place a blocked device shows, because a blocked device is not connected) and says whether they now show the change. That read happens every five minutes, only while a UniFi WiFi Client device exists, and a failed read never stops a check. A client that is a UniFi device, the controller itself, or the computer running Indigo (found by its network and hardware addresses), is never blocked. If the plugin cannot read the Mac's own addresses, it refuses to block anything rather than risk cutting itself off.
 
 An API key is tried first when one is set. The plugin asks the controller for its own site list with the key: a yes means the key is the sign-in and no password is sent, and a refusal (401 or 403) means the controller does not take it for these requests, so the plugin uses the username and password if it has them. A 429 is always a refusal and is never answered with a password. Nothing here has been seen on a controller yet.
 
@@ -39,7 +49,7 @@ An API key is tried first when one is set. The plugin asks the controller for it
 
 **Power Cycle PoE Port** asks a UniFi switch, or a gateway with PoE ports, to cut the power on one port for a few seconds and then turn it back on, which restarts whatever is plugged in there. It is the same as pulling the cable out and pushing it back in, without the ladder.
 
-The plugin only asks when the port is supplying power at that moment. A port with no PoE, a port whose PoE is switched off and a port with nothing drawing power are all turned down before anything is sent, and the Event Log says why. The switch itself refuses a port that is not supplying power, and the plugin passes on its answer in plain words.
+The plugin only asks when the port is supplying power at that moment. A port with no PoE, a port whose PoE is switched off and a port with nothing drawing power are all turned down before anything is sent, and the Event Log says why. So is a port that is the switch's own link to the rest of the network, a port that feeds another switch or gateway (everything behind it would go down too), a port the Mac running Indigo is plugged into, and any port on a switch the controller does not show as connected. An access point on a port is allowed, because restarting a stuck one is what the action is for. The port list in the action names the UniFi devices and clients on each port, so you can see what you are about to restart. The switch itself refuses a port that is not supplying power, and the plugin passes on its answer in plain words.
 
 A UniFi switch says yes to the request whether or not it acts on it. I found that out in August 2026, when the first request to restart one of my Zigbee hubs did nothing and an identical one thirty seconds later worked. So the Event Log first says the port was **asked** to power-cycle, and the plugin then watches the next few checks of the controller, the first about 20 seconds later. Within five minutes the log says one of these:
 
@@ -63,7 +73,7 @@ On switches that give no port uptime, such as the US-8-60W, a power cycle theref
 
 What the plugin sees is the port's link going down or coming back. A link that drops by itself in the same few minutes, because the device on it restarted or a cable is loose, looks just the same. So the closing line says what was seen, in brackets, and that is all it can prove. If neither the switch nor any device on the port gives the plugin anything to go on, the Event Log says the plugin cannot confirm the power went off.
 
-So that a trigger cannot cut a port over and over, each port is asked at most once in five minutes and four times in 24 hours. A request the switch turned away still counts toward the five minutes, though not toward the four a day. Restarting the plugin starts those counts again.
+So that a trigger cannot cut a port over and over, each port is asked at most once in five minutes and four times in 24 hours. A request the switch turned away still counts toward the five minutes, though not toward the four a day. The plugin keeps those counts through a restart.
 
 ## Restarts and dropouts
 
@@ -84,7 +94,7 @@ At every check the plugin looks at each access point's Wi-Fi settings and notes 
 | **2.4 GHz busier than the utilisation warning level** | On a busy channel every device waits longer to send. The level is set in the plugin's settings, 70% to start with. |
 | **5 GHz transmit power on High** | The same reason as for 2.4 GHz. |
 
-6 GHz is not checked. The results show on each access point's **Audit Flags** and **Config OK** states, the total on the controller's **Config Audit Issue Count**, and **Plugins → UniFi Health → Run WiFi Config Audit (log report)** writes them all to the Event Log.
+Only access points that are online, and radios that are switched on, are checked, and only they count towards the controller's figures. 6 GHz is not checked. The results show on each access point's **Audit Flags** and **Config OK** states, the total on the controller's **Config Audit Issue Count**, and **Plugins → UniFi Health → Run WiFi Config Audit (log report)** writes them all to the Event Log.
 
 When the check finds a problem on an access point that it had not found before, the Event Log says so and the **Config Audit Found an Issue** trigger runs. When a band has been busier than the warning level on average over the last 15 minutes, the Event Log says so and the **An AP Band Went Over the Utilisation Threshold** trigger runs.
 
@@ -93,6 +103,8 @@ The check only reports. It never changes a setting.
 ## Phone presence
 
 A UniFi WiFi Client device turns to **home** the moment its device connects to your network. It only turns to **away** once the device has been gone for the **Presence: away after (minutes)** time, ten minutes to start with, because phones leave Wi-Fi for short spells all day to save their battery.
+
+With no geofence switch paired, a device also has to be missing from two answers from the controller in a row before it counts as away, so the first answer after an outage or a restart cannot mark someone away on its own.
 
 When a device you follow does change between home and away, the Event Log says so and the **A Tracked Client Arrived** or **A Tracked Client Left** trigger runs. The plugin keeps the time it last saw each device, so restarting the plugin does not make everyone leave and come home again.
 
@@ -136,6 +148,10 @@ If you use SQL Logger to keep a history of your devices, it saves a row every ti
 
 - on the controller, the three lists kept as text — **Wi-Fi Generation Mix**, **Worst Clients** and **RF Neighbourhood**
 - on each access point, **Uptime**, **Connected Clients** and **Summary**
+- on each UniFi Switch, **Uptime** and **Summary**
+- on each UniFi Switch Port, **Summary**
 - on each UniFi WiFi Client, **Last Seen (epoch)**
+
+So if you want a chart of a switch's uptime, take it off that device's skip list in SQL Logger.
 
 Anything you had already told SQL Logger to skip stays skipped, and a device you told it to ignore completely stays ignored. The controller's readings also go in together at each check, so SQL Logger saves one row per check rather than one for each reading.

@@ -9,32 +9,38 @@ Each section starts with what you see, then what it means and what to do.
 
 ## No controller device appears
 
-The plugin only creates the controller device by itself when the settings file holds all three of the controller's details. The Event Log says **No UniFi Controller yet** when it starts without them.
+The plugin only creates the controller device by itself when the settings file holds the controller's address and either a username and password or an API key. The Event Log says **There is no UniFi Controller device yet** when it starts without them.
 
-- Either add the three lines to `IndigoSecrets.py`, as [Settings](settings.md) shows, and choose **Plugins → UniFi Health → Reload**,
+- Either add the lines to `IndigoSecrets.py`, as [Settings](settings.md) shows, and choose **Plugins → UniFi Health → Reload**,
 - or create the device yourself with **New Device → UniFi Health → UniFi Controller**.
 
 ## The controller device will not save
 
-The dialog needs an address, a username and a password, from its own boxes or the settings file. Fill in the boxes it marks, or tick **Save without configuring** to save it and come back later.
+The dialog needs an address, and a username and password or an API key, from its own boxes or the settings file. It also refuses a port that is not a whole number from 1 to 65535, and an address it cannot use. Fill in the boxes it marks, or tick **Save without configuring** to save it and come back later.
+
+## The controller shows "Not configured"
+
+The device was saved without its address or sign-in details, with **Save without configuring** ticked. It is left alone until you open it and fill them in, or add them to `IndigoSecrets.py` and choose **Plugins → UniFi Health → Reload**. The Event Log says once what it needs.
 
 ## The controller shows "Unreachable"
 
 The plugin cannot sign in to the controller, or the controller has not answered three checks in a row. The Event Log has a warning at each check that says why.
 
-- **"controller unreachable at ..."** — nothing answered at that address and port. Check the address in **Controller IP / Hostname** or the settings file, and check **Port** — 443 for a UniFi console, usually 8443 for the UniFi Network application on a computer or an older Cloud Key.
-- **"login failed"** — the controller answered the sign-in with an error of its own. Try again later, and restart the controller if it goes on.
-- **"no credentials"** — the plugin has no address, username or password to use. Fill them in on the controller device or in the settings file.
+- **"the controller could not be reached at ..."** — nothing answered at that address and port. Check the address in **Controller IP / Hostname** or the settings file, and check **Port** — 443 for a UniFi console, usually 8443 for the UniFi Network application on a computer or an older Cloud Key.
+- **"the controller answered ... to the sign-in"** or **"did not answer the sign-in"** — the controller answered the sign-in with an error of its own, or not at all. Try again later, and restart the controller if it goes on.
+- **"the controller said it could not give ..."** or **"... held no list"** — the controller answered, but with an error inside the answer or without the list asked for. This happens for a while after a UniFi Network update, or when the account has no rights to the site. The plugin counts it as a check with no answer, and never as a network with no devices, so nothing is deleted.
+- **"no controller address is set"** or **"no credentials are set"** — the plugin has no address, or no username and password or API key, to use. Fill them in on the controller device or in the settings file.
 
 If you have just changed `IndigoSecrets.py`, choose **Plugins → UniFi Health → Reload** so the plugin reads it again.
 
 ## The controller shows "Sign-in refused"
 
-The controller answered and turned the sign-in away. The Event Log says which of two things happened.
+The controller answered and turned the sign-in away. The Event Log says which of these happened.
 
 - **"the username or password is wrong"** — check both, on the controller device or in `IndigoSecrets.py`. Check the account is a local account on the controller, not a Ubiquiti cloud account, and does not use two-step verification. A replaced or reset console has a new password.
 - **"the controller did not accept the API key"** (0.12.0) — the key is wrong or deleted, or the controller does not take API keys for the plugin's requests, which has not been proven. Add `UNIFI_USERNAME` and `UNIFI_PASSWORD` as well and the plugin signs in with those instead.
 - **"refusing sign-ins for now, because of too many wrong ones"** — the console has locked the account for a while. Correct the password if it was wrong, then wait a few minutes.
+- **"wants a second sign-in step (two-step verification)"** — the account uses two-step verification, which the plugin cannot answer. Make a local account without it, or use an API key. This one is built from the documents, not yet proven.
 
 The plugin waits before each new try: 5 minutes, then 10, 20, 40, and at most 60. While it waits, the actions, the minimum RSSI menu items and **Test Connection** send nothing and say so in the Event Log. Once the username and password are right, choose **Plugins → UniFi Health → Reload** and it tries at once.
 
@@ -46,9 +52,27 @@ Two checks in a row got no answer within 45 seconds: the controller was slow or 
 
 - Check the controller device shows **Connected** first.
 - Check **Auto-create AP devices** is ticked in **Plugins → UniFi Health → Configure**, or choose **Plugins → UniFi Health → Discover / Create AP and Switch Devices**.
-- Only access points are made into devices. Switches and a gateway without Wi-Fi are left out on purpose.
+- Access points and switches are made into devices. A gateway without Wi-Fi gets none, and switch ports get one only when you choose **Plugins → UniFi Health → Add Port Devices for a Switch...** or make one yourself.
 
-## An access point shows "Upgrading…" or another word with dots after it
+## No switch devices appear
+
+- Check the controller device shows **Connected** first.
+- Check **Auto-create switch devices** is ticked in **Plugins → UniFi Health → Configure**, or choose **Plugins → UniFi Health → Discover / Create AP and Switch Devices**, which makes them whatever that setting says.
+- A UniFi gateway, even one with switch ports, is not a switch and gets no switch device. Its ports can still have port devices.
+
+## An action says it "may have" been carried out
+
+The plugin sent it, but the controller's reply was lost on the way back, so it cannot know whether the controller acted. It does not send it again, because a restart or a power cycle sent twice is worse than a minute's doubt. The next check shows what happened: an access point's uptime starting again, a client's blocked state, or a port's power. Run the action again only if that shows nothing changed.
+
+## An action says it was not sent because it was asked too recently
+
+Each action has a wait, so a trigger that fires over and over cannot keep hitting the same thing: ten minutes between restarts of one access point, five minutes between transmit power changes on one band, a minute between client commands for one device, and five minutes (and four a day) for a PoE port. The Event Log says how long to wait.
+
+## Restart Access Point says the access point is also the router
+
+A console with its own Wi-Fi, such as a Dream Router or Dream Machine, has an access point device too. Restarting it would restart the router, the controller and your internet connection, so the plugin refuses. Restart it from the UniFi app if you really mean to.
+
+## An access point shows "Upgrading..." or another word with dots after it
 
 The access point is not connected to the controller at the moment, and the word is what the controller says it is doing. The device stays on while this lasts up to the **AP offline grace** time, three minutes to start with, because firmware updates and restarts cause short gaps. If it lasts longer, the device goes off and shows **Offline**.
 
@@ -70,7 +94,7 @@ Your controller runs UniFi Network 10 or later, which moved this setting off the
 
 ## A phone I want to follow is not in the Client list
 
-The list only shows devices connected to your network at that moment. Wake the phone, make sure it is on your Wi-Fi, then open the dialog again.
+The list shows devices connected to your network at that moment, and, once you have one UniFi WiFi Client device and a check has run, the devices the controller has blocked, marked **(blocked)**. Wake the phone, make sure it is on your Wi-Fi, then open the dialog again.
 
 ## A phone stays "away", or shows as a new device
 

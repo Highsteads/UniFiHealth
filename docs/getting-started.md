@@ -12,7 +12,7 @@ This takes about ten minutes, and you only do it once.
 - Indigo 2022.1 or later, on a Mac on the same home network as your UniFi controller.
 - A UniFi controller — a UniFi console such as a Dream Machine or Dream Router, a Cloud Key, or the UniFi Network application running on a computer.
 - The controller's **network address** — the four numbers separated by dots, such as `192.168.1.1`, that you type into a web browser to reach it. A name such as `unifi.local` works too.
-- A **local account** on the controller for the plugin to sign in with — a username and password kept on the controller itself, not your Ubiquiti cloud account. It must not use two-step verification, because the plugin cannot type in a code.
+- A **local account** on the controller for the plugin to sign in with — a username and password kept on the controller itself, not your Ubiquiti cloud account. It must not use two-step verification, because the plugin cannot type in a code. On a UniFi OS console you can give an **API key** instead, or as well, made in UniFi under the Integrations settings. The API key is built from the documents, not yet proven, so a username and password alongside it is the safe choice: the plugin falls back to them if the controller will not take the key.
 
 The plugin reads the controller's default site, which is the only site most homes have.
 
@@ -50,11 +50,11 @@ A device called **UniFi Controller** appears in a new **UniFi Health** folder in
 
 1. In Indigo, choose **New Device**.
 2. Set **Type** to **UniFi Health**, then pick **UniFi Controller**.
-3. Fill in **Controller IP / Hostname**, **Username** and **Password**.
+3. Fill in **Controller IP / Hostname**, then **Username** and **Password**, or **API key (optional)**, or both.
 4. Leave **Port** at 443 for a UniFi console. For a UniFi Network application on a computer, or an older Cloud Key, use the port you reach it on, usually 8443.
 5. Click **Save**.
 
-The dialog will not save until it has an address, a username and a password, from the file or the boxes. If you do not have them to hand, tick **Save without configuring**, and the controller device waits until you come back and fill them in.
+The dialog will not save until it has an address, and a username and password or an API key, from these boxes or the settings file. It also checks the port is a whole number and the address is one it can use. If you do not have them to hand, tick **Save without configuring**, and the controller device shows **Not configured** and waits until you come back and fill them in.
 
 ## 3. Check it has connected
 
@@ -80,12 +80,12 @@ Every setting is explained on the [Settings](settings.md) page.
 
 To know whether a phone is at home, or to watch a device that matters to you, such as a smart plug:
 
-1. Make sure the device is connected to your Wi-Fi right now, because the list in the next step only shows connected devices.
+1. Make sure the device is connected to your Wi-Fi right now, because the list in the next step shows connected devices. Once you have one UniFi WiFi Client device and a check has run, it also shows the devices the controller has blocked, marked **(blocked)**, so you can make a device to unblock one.
 2. Choose **New Device**, set **Type** to **UniFi Health**, and pick **UniFi WiFi Client**.
 3. Choose your controller in **UniFi Controller**, then the device in **Client**.
 4. Leave **Geofence switch (optional)** at none for now. The [How it works](how-it-works.md) page explains how to add one.
 5. Click **Save**.
 
-The new device shows **HOME**, with its signal and the access point it is using.
+The new device shows **home**, and its summary gives its signal and the access point it is using.
 
 If it is an iPhone, open **Settings → Wi-Fi** on the phone, tap your home network, and set **Private Wi-Fi Address** to **Off** or **Fixed**, not **Rotating**. The plugin knows a device by its hardware address — the number it shows itself to the network with — and a rotating one makes the phone look like a new device each time it changes.

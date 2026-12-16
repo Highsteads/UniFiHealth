@@ -852,12 +852,12 @@ def test_the_placeholders_have_values_and_are_refused(monkeypatch):
     assert MOD.POE_NO_DEVICE and MOD.POE_NO_PORT
     ok, _, errors = p.validateActionConfigUi({"poeDevice": MOD.POE_NO_DEVICE, "portIdx": "2"},
                                              "powerCyclePoePort", 0)
-    assert not ok and errors == {"poeDevice": "Choose the switch or gateway."}
+    assert not ok and errors == {"poeDevice": "Choose the switch or gateway.", "showAlertText": "Choose the switch or gateway."}
     # The controller has not answered, so the device row is unknown: the port
     # placeholder must still be refused.
     ok, _, errors = p.validateActionConfigUi({"poeDevice": SW_MAC, "portIdx": MOD.POE_NO_PORT},
                                              "powerCyclePoePort", 0)
-    assert not ok and errors == {"portIdx": "Choose the port."}
+    assert not ok and errors == {"portIdx": "Choose the port.", "showAlertText": "Choose the port."}
     act(p, device_mac=MOD.POE_NO_DEVICE)
     assert session.asks == []
     assert lines(p.logger.error)[-1] == ("Power Cycle PoE Port: no switch or gateway is chosen, so "

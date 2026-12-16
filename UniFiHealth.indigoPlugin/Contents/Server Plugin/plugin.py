@@ -1311,6 +1311,8 @@ class Plugin(indigo.PluginBase):
             except Exception as err:
                 self.logger.debug(f"stateListOrDisplayStateIdChanged({device.name}): {err}")
             self._keep_churn_out_of_sql_logger(device)
+            if device.deviceTypeId == "unifiPort":
+                self._forget_old_port_link(device)
             if first:
                 self._note_unproven("switch" if device.deviceTypeId == "unifiSwitch" else "port")
             self.next_update = 0.0
@@ -1486,8 +1488,8 @@ class Plugin(indigo.PluginBase):
         return items
 
     def validateDeviceConfigUi(self, valuesDict, typeId, devId):
-        """Block saving a Controller until it has host + username + password,
-        from IndigoSecrets.py and/or the dialog fields. 'Save without configuring'
+        """Block saving a Controller until it has a host, and a username and
+        password or an API key, from IndigoSecrets.py and/or the dialog fields. 'Save without configuring'
         or Cancel let the user out either way, so they're never trapped."""
         if typeId in ("unifiSwitch", "unifiPort"):
             errors = self._validate_switch_or_port(valuesDict, typeId, devId)
@@ -2716,6 +2718,29 @@ class Plugin(indigo.PluginBase):
             return 0
         return now - off_since.setdefault(mac, now)
 
+    @staticmethod
+    def _port_target(device):
+        """(switch MAC, port number) a UniFi Port device watches now."""
+        return (str(device.address or "").lower(),
+                poe_ports._as_int(device.pluginProps.get("portIdx")))
+
+    def _forget_old_port_link(self, device):
+        """Review 16-12-2026 (finding 31): when a port device is pointed at
+        another switch or port, its stored link belongs to the old port. It is
+        set to unknown before the next check, so the new port's first reading
+        is a first reading and never a false 'link lost' or 'came back'."""
+        watched = self._reg("port_watch").get(device.id)
+        if watched is None or watched == self._port_target(device):
+            return
+        self._reg("port_watch").pop(device.id, None)
+        if str(device.states.get("linkState", "") or "") not in ("", "unknown"):
+            try:
+                device.updateStateOnServer("linkState", "unknown")
+            except Exception as err:
+                self.logger.debug(f"{device.name}: old link state not cleared ({err})")
+        self.logger.info(f"{device.name}: now watches another port, so its link starts as "
+                         f"unknown until the next check.")
+
     def _update_port(self, device):
         """One port's states from the last poll, and the link triggers when its
         link changed. A switch that is not connected, or a port it does not
@@ -2756,6 +2781,11 @@ class Plugin(indigo.PluginBase):
             return
         now_link = next(st["value"] for st in states if st["key"] == "linkState")
         before = str(device.states.get("linkState", "") or "")
+        target = self._port_target(device)
+        watched = self._reg("port_watch").get(device.id)
+        if watched is not None and watched != target:
+            before = "unknown"      # finding 31: the stored link is the old port's
+        self._reg("port_watch")[device.id] = target
         device.updateStatesOnServer(states)
         device.updateStateImageOnServer(indigo.kStateImageSel.SensorOn if now_link == "up"
                                         else indigo.kStateImageSel.SensorOff)
@@ -3000,6 +3030,13 @@ class Plugin(indigo.PluginBase):
 
     def get_controller_list(self, filter="", valuesDict=None, typeId="", targetId=0):
         return [(str(dev_id), indigo.devices[dev_id].name) for dev_id in self.controllers]
+
+    def get_controller_list_or_every(self, filter="", valuesDict=None, typeId="", targetId=0):
+        """Review 16-12-2026 (finding 60): the Minimum RSSI menu items' list.
+        "0" (a dynamic list drops an empty value) means every controller, as
+        _min_rssi_controllers reads it."""
+        return [("0", "Every controller")] + self.get_controller_list(
+            filter, valuesDict, typeId, targetId)
 
     def _own_saved_mac(self, targetId, items):
         """Review 16-12-2026: the device's own saved MAC, added to its list when
@@ -3351,10 +3388,24 @@ class Plugin(indigo.PluginBase):
                                 f"sent again in {minutes_text(CLIENT_COMMAND_WAIT_SECONDS)}.")
 
     def validateActionConfigUi(self, valuesDict, typeId, devId):
+        """Review 16-12-2026 (finding 93): every refusal carries a plain-words
+        alert as well as the red field, so nobody has to hover over a label
+        to read why."""
         if typeId == "powerCyclePoePort":
             errors = self._validate_poe_cycle(valuesDict)
             if errors:
-                return (False, valuesDict, errors)
+                out = indigo.Dict()
+                for key, words in errors.items():
+                    out[key] = words
+                out["showAlertText"] = next(iter(errors.values()))
+                return (False, valuesDict, out)
+            return (True, valuesDict)
+        if typeId in self.DEVICE_ACTION_TYPES:
+            words = self._device_action_refusal(typeId, devId)
+            if words:
+                out = indigo.Dict()
+                out["showAlertText"] = words
+                return (False, valuesDict, out)
             return (True, valuesDict)
         if typeId == "setApTxPower" and valuesDict.get("powerMode") == "custom":
             try:
@@ -3362,9 +3413,40 @@ class Plugin(indigo.PluginBase):
             except ValueError:
                 dbm = None
             if dbm is None or not (TX_POWER_MIN_DBM <= dbm <= TX_POWER_MAX_DBM):
-                return (False, valuesDict, {"customDbm":
-                        f"Enter a whole number of dBm from {TX_POWER_MIN_DBM} to {TX_POWER_MAX_DBM}."})
+                out = indigo.Dict()
+                out["customDbm"] = (f"Enter a whole number of dBm from {TX_POWER_MIN_DBM} "
+                                    f"to {TX_POWER_MAX_DBM}.")
+                out["showAlertText"] = out["customDbm"]
+                return (False, valuesDict, out)
         return (True, valuesDict)
+
+    # Review 16-12-2026 (finding 93): the device each device action needs.
+    DEVICE_ACTION_TYPES = {
+        "blockClient": ("unifiClient", "a UniFi WiFi Client device"),
+        "unblockClient": ("unifiClient", "a UniFi WiFi Client device"),
+        "reconnectClient": ("unifiClient", "a UniFi WiFi Client device"),
+        "powerCycleThisPort": ("unifiPort", "a UniFi Port device"),
+    }
+
+    def _device_action_refusal(self, typeId, devId):
+        """Plain words saying why this device cannot take the action, or ""."""
+        type_id, words = self.DEVICE_ACTION_TYPES[typeId]
+        try:
+            device = indigo.devices[int(devId)]
+        except Exception:
+            return f"Choose {words} for this action."
+        if device.deviceTypeId != type_id:
+            return f"Choose {words} for this action."
+        if type_id == "unifiClient":
+            if not client_control.valid_mac(device.address):
+                return (f"{device.name} has no valid MAC address. Open its settings and "
+                        f"choose the client again.")
+            return ""
+        if not str(device.address or "").strip():
+            return f"{device.name} has no switch chosen. Open its settings and choose one."
+        if poe_ports._as_int(device.pluginProps.get("portIdx")) is None:
+            return f"{device.name} has no port chosen. Open its settings and choose one."
+        return ""
 
     def action_set_tx_power(self, action, device):
         """v0.9.0: set one band's transmit power on this AP, then poll at once.

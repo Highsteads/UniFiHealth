@@ -20,8 +20,9 @@ This plugin lets [Indigo](https://www.indigodomo.com) keep an eye on a UniFi Wi-
 - **Spots slow spots** — an access point whose network cable runs slower than it could, devices on the oldest Wi-Fi standards, firmware updates waiting, and how many of the neighbours' networks share each channel.
 - **Tells you who is home.** A phone you choose has a home or away state, and with Apple Home passing on the phone's location it can say "away" within seconds of leaving.
 - **Sends one Pushover message with the cause** when an access point restarts or the controller shows **Unreachable**, if you use the Pushover plugin.
-- **Restarts an access point, flashes its light** so you can find it, **or sets a band's transmit power**, from an Indigo action.
-- **Power-cycles a PoE port** on a UniFi switch or gateway, to restart a stuck camera or hub without a ladder, then checks what the switch reports afterwards, and says plainly when that cannot prove the port lost power.
+- **Restarts an access point, flashes its light** so you can find it, **or sets a band's transmit power**, from an Indigo action. It will not restart a console that is also your router, such as a Dream Router, because that would take the internet and the controller down with it, and it restarts any one access point at most once in ten minutes.
+- **Never sends a command twice by mistake.** When the controller's reply to a command is lost, the Event Log says the command may have been carried out, and the next check shows what really happened, rather than the plugin sending it again blind. Transmit power is changed at most once in five minutes for a band, and each client command at most once a minute for a device.
+- **Power-cycles a PoE port** on a UniFi switch or gateway, to restart a stuck camera or hub without a ladder, then checks what the switch reports afterwards, and says plainly when that cannot prove the port lost power. The port list names what each port feeds, and the plugin turns down a port that is the switch's own uplink, one that feeds another switch or gateway, and the one the Mac running Indigo hangs off.
 - **Shows each switch and the ports you choose** — link and speed, PoE power, traffic and errors — with triggers when a port loses its link or gets it back. *Built from the documents, not yet proven.*
 - **Blocks, unblocks or reconnects a Wi-Fi device** from an Indigo action, and shows which devices the controller has blocked. *Built from the documents, not yet proven.*
 - **Signs in with a UniFi OS API key** if you have one, falling back to the username and password when the controller will not take it. *Built from the documents, not yet proven.*
@@ -32,7 +33,11 @@ The UniFi Network controller, on a UniFi console such as a Dream Machine or Drea
 
 Power Cycle PoE Port is **Proven here** on a UniFi US-8-60W switch: the switch accepts the request and the port really does lose power. Other UniFi switches, and gateways with PoE ports, are **built from the documents, not yet proven**, and a report of how it went on one would be welcome.
 
+A UniFi OS console is **Proven here**, on a Dream Router 7 running UniFi Network 11. The older kinds of controller, a Cloud Key or the UniFi Network application on a computer, are **built from the documents, not yet proven**, and so is setting a minimum RSSI on each access point, which only UniFi Network 9 and earlier have. A report from anyone running one of those would be welcome.
+
 The UniFi Switch and UniFi Switch Port devices, Block, Unblock and Reconnect Client, and API-key sign-in (all new in 0.12.0) are **built from the documents, not yet proven**: they follow the controller's documented fields and commands, checked against other projects' recorded payloads, and none has been seen on this house yet. The plugin says so once in the Event Log the first time each is used.
+
+The December 2026 review added a few reads of its own that are also **built from the documents, not yet proven**: reading one device's record just before a command, picking up a fresh security token when the controller sends one, taking an older controller's or a two-step account's refusal of the sign-in as a refusal, telling a console from a plain access point by its device type, and counting the neighbours' networks on each band.
 
 ## Installing
 

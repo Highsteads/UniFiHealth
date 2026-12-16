@@ -10,7 +10,7 @@
 #              signing in to the live router.
 # Author:      CliveS & Claude Opus 5.5
 # Date:        16-12-2026
-# Version:     1.0
+# Version:     1.1
 
 import socket
 import sys
@@ -50,4 +50,21 @@ def _no_real_network(monkeypatch):
 
     monkeypatch.setattr(socket.socket, "connect", connect)
     monkeypatch.setattr(socket.socket, "connect_ex", connect_ex)
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _indigo_dict(monkeypatch):
+    """Review 16-12-2026 (batch w3): Indigo's own indigo.Dict is a dict-like,
+    which the dialog validators return. Every stub indigo module a test file
+    made, and every loaded plugin's reference to one, gets a plain dict."""
+    stubs = {id(m): m for m in list(sys.modules.values())
+             if isinstance(m, types.ModuleType) and m.__name__ == "indigo"}
+    for mod in list(sys.modules.values()):
+        ind = getattr(mod, "indigo", None)
+        if isinstance(ind, types.ModuleType) and ind.__name__ == "indigo":
+            stubs[id(ind)] = ind
+    for ind in stubs.values():
+        if not hasattr(ind, "Dict"):
+            monkeypatch.setattr(ind, "Dict", dict, raising=False)
     yield

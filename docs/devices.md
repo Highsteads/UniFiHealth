@@ -17,21 +17,21 @@ The states below are listed by the names Indigo shows when you build a trigger o
 
 ## UniFi Controller
 
-One for your controller. The device list shows **Connected**, **Sign-in refused** when the controller turns the username and password away, or **Unreachable** when the plugin cannot reach it or it has not answered three checks in a row.
+One for your controller. The device list shows **Connected**, **Sign-in refused** when the controller turns the username and password away, **Unreachable** when the plugin cannot reach it or it has not answered three checks in a row, or **Not configured** when the device was saved without its address or sign-in details. A device that shows **Not configured** is left alone until you fill them in.
 
 ### The whole network
 
 | Shown as | What it means |
 |---|---|
-| **Controller Status** | **Connected**, **Sign-in refused** or **Unreachable**. This is what the device list shows. |
+| **Controller Status** | **Connected**, **Sign-in refused**, **Unreachable** or **Not configured**. This is what the device list shows. |
 | **Is UniFi OS** | Ticked for a UniFi console such as a Dream Machine or Dream Router, unticked for the older UniFi Network application. |
 | **Controller Version** | The version of the UniFi software on the controller, read each time the plugin starts. |
-| **WLAN Health** | UniFi's own verdict on your Wi-Fi as a whole — **ok** when all is well. |
+| **WLAN Health** | UniFi's own verdict on your Wi-Fi as a whole — **ok** when all is well, and **unknown** when UniFi gives none. |
 | **Number of APs** | How many access points the controller has. |
 | **Number of Clients** | How many devices are connected, wired and wireless together. |
-| **Worst AP Utilisation %** | The busiest channel on any band of any access point. |
+| **Worst AP Utilisation %** | The busiest channel on any band of any access point, counting only access points that are online and radios that are switched on. |
 | **Worst Client Satisfaction** | The lowest satisfaction score of any connected device. |
-| **Config Audit Issue Count** | How many problems the settings check found across all your access points. [How it works](how-it-works.md) lists what it checks. |
+| **Config Audit Issue Count** | How many problems the settings check found across the access points that are online. [How it works](how-it-works.md) lists what it checks. |
 
 ### Your internet connection
 
@@ -42,7 +42,7 @@ One for your controller. The device list shows **Connected**, **Sign-in refused*
 | **Internet Latency (ms)** | How long, in thousandths of a second, it takes to reach the internet and back. |
 | **Internet Drops** | How many times UniFi has counted the internet dropping. |
 | **Speedtest Down (Mbps)** and **Speedtest Up (Mbps)** | The result of the last internet speed test your UniFi gateway ran, in megabits a second. The gateway only runs these if speed tests are turned on in UniFi. |
-| **Speedtest Result** | The gateway's own word for that speed test, from 0.10.0. "Error" means the test failed, and the two speeds above then read 0. It is blank if your controller does not send a word. From 0.10.1, if the newest test failed on an internet port you do not use and the line in use measured a speed in the same run, the speeds, the age and this state are that working test's. |
+| **Speedtest Result** | The gateway's own word for that speed test, from 0.10.0. "Error" means the test failed, and the two speeds above then read 0. It is blank if your controller does not send a word. From 0.10.1, if the newest test failed on an internet port you do not use and the line in use measured a speed in the same run, the speeds, the age and this state are that working test's. The gateway's stored tests carry no word of their own, so in that case the plugin writes **Success** itself. |
 | **Speedtest Age (hours)** | How long ago that speed test ran. It shows -1 if there has never been one. |
 | **Gateway CPU %** and **Gateway Memory %** | How hard your UniFi gateway, the box that joins your home to the internet, is working. |
 
@@ -60,16 +60,16 @@ One for your controller. The device list shows **Connected**, **Sign-in refused*
 
 | Shown as | What it means |
 |---|---|
-| **Neighbour APs Visible** | How many Wi-Fi access points your access points can hear that are not yours — usually the neighbours'. |
-| **RF Neighbourhood (JSON)** | How those neighbouring access points are spread across the 2.4 GHz channels, and how many are on 5 GHz, as a short list of text. |
+| **Neighbour APs Visible** | How many Wi-Fi networks your access points can hear that are not yours — usually the neighbours'. Each one counts once, however many of your access points hear it. |
+| **RF Neighbourhood (JSON)** | How those neighbouring networks are spread across the 2.4 GHz channels, and how many are on 5 GHz and on 6 GHz, as a short list of text. The band of each is read from the controller's own band field where it gives one, and from the channel otherwise. *Built from the documents, not yet proven.* |
 
 ## UniFi Access Point
 
 One for each access point, created by the plugin. Its name is **UniFi AP** followed by the access point's name in UniFi, and it follows that name: if you rename the access point in UniFi, the Indigo device is renamed to match, and if you rename the Indigo device yourself, the plugin puts the UniFi name back at the next check.
 
-The device list shows a short summary of the 2.4 GHz radio, such as `2.4: ch6 20MHz 35%` — the channel, its width and how busy it is — followed by a warning sign and a number when the settings check has found problems on that access point.
+The device list shows a short summary of the 2.4 GHz radio, such as `2.4: ch6 20MHz 35%` — the channel, its width and how busy it is — followed by, for example, `2 settings to check` when the settings check has found problems on that access point. A part the controller did not send is left out rather than shown as a question mark, and an access point with no 2.4 GHz radio says `No 2.4 GHz radio`.
 
-The device is on while the access point is connected to the controller, and goes off, showing **Offline**, once it has been away for longer than the **AP offline grace** setting — three minutes to start with. While it is within that grace time, for a restart or a firmware update, the summary shows what the controller says it is doing, such as **Upgrading…**, and the device stays on.
+The device is on while the access point is connected to the controller, and goes off, showing **Offline**, once it has been away for longer than the **AP offline grace** setting — three minutes to start with. While it is within that grace time, for a restart or a firmware update, the summary shows what the controller says it is doing, such as **Upgrading...**, and the device stays on. An access point that was already **Offline** when the plugin restarts stays off, rather than coming back on until the next check.
 
 ### The access point itself
 
@@ -109,7 +109,7 @@ The same states appear for 2.4 GHz, 5 GHz and 6 GHz, where the access point has 
 | **TX Power** | The transmit power setting, such as **high**, **medium** or **auto**. 2.4 and 5 GHz only. |
 | **Satisfaction** | The satisfaction of the devices on that band. 2.4 and 5 GHz only. |
 | **2.4GHz Min-RSSI Enabled** | Whether the 2.4 GHz radio is set to drop devices whose signal falls below a set level. UniFi Network 10 and later have no such setting, so there it only shows what an older version left behind. |
-| **Co-channel Neighbour APs (2.4GHz)** | How many of the neighbours' access points are on the same 2.4 GHz channel as this one. |
+| **Co-channel Neighbour APs (2.4GHz)** | How many of the neighbours' networks are on the same 2.4 GHz channel as this one. Where the controller says which of your access points heard each neighbour, it is what this access point hears, and otherwise what all of them hear. *Built from the documents, not yet proven.* |
 
 ### The settings check
 
@@ -121,7 +121,7 @@ The same states appear for 2.4 GHz, 5 GHz and 6 GHz, where the access point has 
 
 ## UniFi Switch
 
-New in 0.12.0. One for each UniFi switch, created by the plugin (untick **Auto-create switch devices** in the plugin's settings to stop that, or choose **Discover / Create AP and Switch Devices** to make them when you choose). Its name is **UniFi Switch** followed by the switch's name in UniFi. The device is on while the switch is connected, and goes off, showing **Offline**, once it has been away for longer than the **AP offline grace** setting. **Built from the documents, not yet proven** on this house: it follows the controller's documented fields and commands as other projects' tests record them. If you use it, a line in the forum or on GitHub saying how it went would be welcome.
+New in 0.12.0. One for each UniFi switch, created by the plugin (untick **Auto-create switch devices** in the plugin's settings to stop that, or choose **Discover / Create AP and Switch Devices** to make them when you choose). Its name is **UniFi Switch** followed by the switch's name in UniFi. The device is on while the switch is connected, and goes off, showing **Offline**, once it has been away for longer than the **AP offline grace** setting. A switch the controller lists with no state at all counts as not connected. **Built from the documents, not yet proven** on this house: it follows the controller's documented fields and commands as other projects' tests record them. If you use it, a line in the forum or on GitHub saying how it went would be welcome.
 
 | Shown as | What it means |
 |---|---|
@@ -142,7 +142,7 @@ New in 0.12.0. One for each UniFi switch, created by the plugin (untick **Auto-c
 
 New in 0.12.0. One for each port you choose on a switch or gateway. Make them from **Plugins → UniFi Health → Add Port Devices for a Switch...**, which makes one for every PoE port, every port with a link now, or every port, and leaves ports that already have one. Or create a **UniFi Switch Port** device by hand and pick the switch and port from the controller's lists. The plugin never makes port devices by itself, because each adds states and you choose which ports matter. **Built from the documents, not yet proven** on this house: it follows the controller's documented fields and commands as other projects' tests record them. If you use it, a line in the forum or on GitHub saying how it went would be welcome.
 
-The device is on while the port has a link. When the switch is not connected, or the controller does not list the port, the link reads **unknown** and the device is off, and no trigger runs, because the controller's port readings for a switch that is not connected are old.
+The device is on while the port has a link. When the switch is not connected, or the controller does not list the port, the link reads **unknown** and the device is off, and no trigger runs, because the controller's port readings for a switch that is not connected are old. While the switch is inside the **AP offline grace** time the port keeps its last readings and its summary says why. If you point the device at another switch or port, its link starts again as **unknown**, so the old port's reading never sets off a trigger.
 
 | Shown as | What it means |
 |---|---|
@@ -161,7 +161,7 @@ The device is on while the port has a link. When the switch is not connected, or
 
 One for each device you choose to follow, such as a phone or a smart plug. You add these yourself — [Getting started](getting-started.md) shows how.
 
-The device is on while the device is connected to your network. The device list shows a summary such as `HOME · -48dBm sat=98 @ Hall`, or `HOME (offline 4m)` while a phone that has just dropped off Wi-Fi is still counted as home, or `AWAY 25m`.
+The device is on while the device is connected to your network. The device list shows a summary in words, such as `Home, -48 dBm, satisfaction 98, on Hall`, or `Home, on a cable`, or `Home, off the network for 4 minutes` while a phone that has just dropped off Wi-Fi is still counted as home, or `Away, off the network for 25 minutes`. With a geofence switch keeping a phone home it reads `Home by the geofence, ...`, and a blocked device's summary starts `Blocked on the controller.`
 
 | Shown as | What it means |
 |---|---|
@@ -172,14 +172,15 @@ The device is on while the device is connected to your network. The device list 
 | **Minutes Since Seen** | How long since the device was last connected. 0 while it is connected. |
 | **Seconds Offline** | The same in seconds. |
 | **Last Seen (epoch)** | When the device was last seen, as a count of seconds, for scripts. |
-| **Signal (dBm)** | Its signal strength. |
-| **Satisfaction** | Its satisfaction score. |
+| **Signal (dBm)** | Its signal strength. A device on a cable has none, so this keeps its last value rather than reading 0. |
+| **Satisfaction** | Its satisfaction score. Left as it was, rather than set to 0, when the controller sends none. |
 | **Connected AP** | The access point it is using. |
 | **SSID** | The name of the Wi-Fi network it is on. |
 | **Channel** | The channel it is using. |
 | **Wired** | Ticked if it is connected by cable. |
 | **Vendor (MAC OUI)** | The maker, as worked out from its hardware address. |
-| **Blocked on the Controller** | New in 0.12.0. Ticked when the controller's records say the device is blocked from the network. It is read every five minutes and straight after a **Block Client** or **Unblock Client** action, only while a WiFi Client device exists, and stays empty when the controller says nothing about the device. |
+| **Blocked on the Controller** | New in 0.12.0. Ticked when the controller's records say the device is blocked from the network, and unticked when they say it is not. It is read every five minutes and straight after a **Block Client** or **Unblock Client** action, only while a WiFi Client device exists. When the records say nothing about the device, or have not been read yet, it keeps its last reading, so check **Blocked State Known** before trusting it. |
+| **Blocked State Known** | Ticked when the controller's records said, at the last check, whether the device is blocked. Unticked means **Blocked on the Controller** is an old reading, or was never read. |
 
 While the device is away, the signal, satisfaction and access point states keep the values they had when it was last seen.
 
