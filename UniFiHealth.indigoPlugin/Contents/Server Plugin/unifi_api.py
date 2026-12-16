@@ -7,8 +7,15 @@
 #              for AP restart / PoE power-cycle / locate.
 # Author:      CliveS & Claude Opus 4.8; Claude Opus 5.5 (1.2-1.4, 1.6, 1.8); Claude Fable 5.2 (1.5); Claude Sonnet 5.5 (1.7)
 # Date:        16-12-2026
-# Version:     1.8
+# Version:     1.9
 #
+# v1.9 (16-12-2026, audit of 0.13.0): a 403 on a write signs in again at most
+#   once in five minutes (WRITE_403_SIGN_IN_SECONDS); a later 403 inside that
+#   time is the controller's answer, so a trigger that loops Locate against a
+#   controller refusing writes cannot sign in on every run and reach the
+#   UDR7's 429 lockout. No answer to the API key check (a timeout) falls back
+#   to the username and password when they are set, as a refusal does, said
+#   once a session; the key is asked again at the next sign-in.
 # v1.8 (16-12-2026, deep review): every write (command, station_command, the
 #   two radio settings) returns a WriteResult: done, refused, unknown (sent,
 #   answer lost: it may have acted, never resend), not sent, and for settings
@@ -97,6 +104,11 @@ MIN_RSSI_HIGHEST = -60
 # an action runs on the plugin's one callback thread, where every other action
 # and dialog waits behind it.
 ACTION_READ_SECONDS = 10.0
+
+# v1.9: a 403 on a write signs in again at most once in this many seconds on
+# one session. Inside that time a 403 is the controller's answer and is not
+# followed by a sign-in, so nothing can loop sign-ins into a 429 lockout.
+WRITE_403_SIGN_IN_SECONDS = 300.0
 
 
 def describe_tx_power(mode, power=None):
@@ -333,6 +345,10 @@ class UniFiSession:
         # never held across the network, so close() does not wait for a sign-in.
         self._closed = False
         self._state_lock = threading.Lock()
+        # v1.9: when a 403 on a write last led to a sign-in (time.monotonic),
+        # and whether a key check with no answer has been said this session.
+        self._write_403_sign_in_at = None
+        self._key_no_answer_said = False
 
     def _log(self, message, level="debug"):
         if self.logger:
@@ -458,7 +474,12 @@ class UniFiSession:
         be used for these paths: self._key_status says which), and, v1.8, any
         other answer but 429 when a username and password are set, so they are
         used instead. A 429 raises UniFiLoginRefused, and any other answer
-        UniFiError when there is nothing else to sign in with."""
+        UniFiError when there is nothing else to sign in with.
+
+        v1.9: no answer at all (a timeout, a dropped connection) returns None
+        when a username and password are set, so they are used, as after a
+        refusal; it is said once a session, and the key is not marked refused,
+        so the next sign-in asks with it again. Without them it still raises."""
         if not self.unifi_os:
             self.key_ok = False
             self._key_status = 0
@@ -471,6 +492,13 @@ class UniFiSession:
             r = http.get(f"{self.base}{self._prefix}/self/sites", timeout=self.timeout)
         except Exception as err:
             http.close()
+            if self.username and self.password:
+                if not self._key_no_answer_said:
+                    self._key_no_answer_said = True
+                    self._log("the controller did not answer when the API key was checked, "
+                              "so the plugin signs in with the username and password instead",
+                              "warning")
+                return None
             raise UniFiError(f"the API key could not be checked, because the controller did "
                              f"not answer ({err})")
         if r.status_code == 200:
@@ -497,16 +525,20 @@ class UniFiSession:
         # v1.7: an API key goes first. When the controller will not take it for
         # these paths the username and password are used, if there are any.
         if self.api_key and self.key_ok is not False:
-            if self._sign_in_with_key():
+            took = self._sign_in_with_key()
+            if took:
                 return True
-            if not (self.username and self.password):
+            if took is None:
+                pass                    # no answer: already said, the password is next
+            elif not (self.username and self.password):
                 if not self.unifi_os:
                     raise UniFiError("an API key needs a UniFi OS console (UDM, UDR or "
                                      "Cloud Gateway); this controller is the older software "
                                      "kind, which signs in with a username and password")
                 raise UniFiLoginRefused(self._key_status, api_key=True)
-            self._log("the API key was not accepted for these requests, so the plugin "
-                      "signs in with the username and password instead")
+            else:
+                self._log("the API key was not accepted for these requests, so the plugin "
+                          "signs in with the username and password instead")
         elif self.api_key and not (self.username and self.password):
             # the key was refused earlier in this session and there is nothing
             # else to sign in with: a refusal, never a blank password sent
@@ -744,6 +776,16 @@ class UniFiSession:
             # a key-only session has nothing else to sign in with: its 403 is
             # the controller's answer, never a reason to sign in again
             again = self.auth_used != "API key" or self._key_403_falls_back()
+            # v1.9: at most once in WRITE_403_SIGN_IN_SECONDS, so a write
+            # repeated against a controller that refuses it never loops sign-ins
+            now = time.monotonic()
+            last = self._write_403_sign_in_at
+            if again and last is not None and now - last < WRITE_403_SIGN_IN_SECONDS:
+                self._log("the controller refused a change again within five minutes of the "
+                          "last sign-in for one, so the plugin does not sign in again for it")
+                again = False
+            if again:
+                self._write_403_sign_in_at = now
         if again:
             self._log(f"the controller refused a change ({status}), so the plugin signs in "
                       f"again once and resends it")

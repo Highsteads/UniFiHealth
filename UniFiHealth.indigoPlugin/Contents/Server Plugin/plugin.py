@@ -4,10 +4,14 @@
 # Description: UniFi Health - WiFi health, client/presence and a config audit
 #              for UniFi controllers (UDM/UDR + legacy). Read-mostly; cmd/devmgr
 #              actions for AP restart / locate and a PoE port power cycle.
-# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (0.7.3-0.9.3, 0.11.0-0.11.1); Claude Fable 5.2 (0.10.0-0.10.1); Claude Opus 5.5 (0.13.0); Claude Sonnet 5.5 (0.12.0)
-# Date:        10-12-2026
-# Version:     0.13.0
+# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (0.7.3-0.9.3, 0.11.0-0.11.1); Claude Fable 5.2 (0.10.0-0.10.1); Claude Opus 5.5 (0.13.0-0.13.1); Claude Sonnet 5.5 (0.12.0)
+# Date:        16-12-2026
+# Version:     0.13.1
 #
+# v0.13.1 (16-12-2026): AUDIT FOLD-INS (docs/changelog.md). A 403 on a write
+#   signs in again at most once in five minutes (unifi_api 1.9); no answer to
+#   the API key check falls back to the password; a port device clears its
+#   switch's offline clock when the switch is back.
 # v0.13.0 (16-12-2026): FIRST DEEP REVIEW, 102 FINDINGS FIXED (docs/changelog.md).
 # v0.12.0 (10-12-2026): SWITCHES, PORTS, CLIENT CONTROL AND API-KEY SIGN-IN.
 #   (1) New UniFi Switch device: one per switch, made like the access points
@@ -341,7 +345,7 @@ POE_FIRST_LOOK_SECONDS = 20    # the first check after a request comes this soon
 KNOWN_CLIENTS_SECONDS      = 300
 CLIENT_COMMAND_WAIT_SECONDS = 60
 
-# v0.12.1 (review 16-12-2026): the other writes get waits of their own, so a
+# v0.13.0 (review 16-12-2026): the other writes get waits of their own, so a
 # trigger looping on a stale reading cannot restart an access point, or switch
 # a radio's power back and forth, at every run. A lost reply arms them too.
 AP_RESTART_WAIT_SECONDS = 600
@@ -373,7 +377,7 @@ UNPROVEN_WORDS = {
                "on the plugin's GitHub page."),
 }
 
-PLUGIN_VERSION = "0.13.0"
+PLUGIN_VERSION = "0.13.1"
 FOLDER_NAME = "UniFi Health"
 
 
@@ -1030,7 +1034,7 @@ class Plugin(indigo.PluginBase):
 
     def _have_creds(self):
         """True only when IndigoSecrets.py supplies a complete credential set:
-        the host and either a username and password or (v0.12.1) an API key.
+        the host and either a username and password or (v0.13.0) an API key.
         Used to decide whether to auto-create the controller at startup."""
         return bool(UNIFI_HOST and ((UNIFI_USERNAME and UNIFI_PASSWORD) or UNIFI_API_KEY))
 
@@ -1519,7 +1523,7 @@ class Plugin(indigo.PluginBase):
             errors["showAlertText"] = ("UniFi credentials are incomplete. Fill in the missing field(s), "
                                        "or tick 'Save without configuring', or click Cancel to discard.")
             return (False, valuesDict, errors)
-        # v0.12.1 (review 16-12-2026): the address and port are cleaned and
+        # v0.13.0 (review 16-12-2026): the address and port are cleaned and
         # checked here, so a slip is a field error, not an Unreachable status
         # with a Python error every minute.
         typed = str(valuesDict.get("address", "") or "")
@@ -1651,7 +1655,7 @@ class Plugin(indigo.PluginBase):
 
     def _say_key_outcome(self, device, session):
         """One Event Log line the first time an API key is used in a run: how
-        the controller took it. Nothing when a key is not set. v0.12.1: once a
+        the controller took it. Nothing when a key is not set. v0.13.0: once a
         run for each controller and outcome, not again after every outage."""
         self._note_unproven("apikey")
         how = getattr(session, "auth_used", "")
@@ -2021,7 +2025,7 @@ class Plugin(indigo.PluginBase):
         what = ("UNIFI_API_KEY" if getattr(err, "api_key", False)
                 else "UNIFI_USERNAME and UNIFI_PASSWORD")
         if getattr(err, "status", 0) == 429 and getattr(err, "api_key", False):
-            # v0.12.1: a limit on requests is not a wrong key
+            # v0.13.0: a limit on requests is not a wrong key
             self.logger.warning(f"{device.name}: {err}. The next try is in {minutes_text(wait)}.")
         else:
             self.logger.warning(
@@ -2752,7 +2756,8 @@ class Plugin(indigo.PluginBase):
         same as on the switch device. While the switch is inside the offline
         grace time (a restart or a firmware upgrade) the port keeps its states
         and only its summary says why, so a 'port went off' trigger does not
-        run for every port whenever a switch is upgraded."""
+        run for every port whenever a switch is upgraded. v0.13.1: a connected
+        switch clears its offline clock here too."""
         cache = self.controllers.get(self._reg("port_devices").get(device.id))
         if not cache:
             return
@@ -2762,6 +2767,11 @@ class Plugin(indigo.PluginBase):
             row = None
         state = row.get("state") if row else None
         connected = row is not None and state == 1
+        if connected:
+            # v0.13.1: the switch is back, so its offline clock is cleared here
+            # too, not only by a switch or access point device; the next drop
+            # gets its full grace time.
+            self._offline_secs(cache, device.address, True)
         states = None
         if connected and idx is not None:
             clients = list((cache.get("clients_by_mac") or {}).values())
@@ -3129,7 +3139,7 @@ class Plugin(indigo.PluginBase):
 
     def _ap_command(self, device, cmd, **extra):
         """Send Restart, Locate or Stop Locating to one access point, after the
-        checks. v0.12.1 (review 16-12-2026): a restart is refused for a console
+        checks. v0.13.0 (review 16-12-2026): a restart is refused for a console
         that is also the router (a Dream Router or Dream Machine has an access
         point device too) and for an access point the controller does not show
         as connected, and one access point is restarted at most once in
@@ -3245,7 +3255,7 @@ class Plugin(indigo.PluginBase):
 
     def _my_macs(self):
         """This Mac's own interface MACs, read from the local system. Kept for
-        the run once found; v0.12.1: an empty answer is not kept, so a failed
+        the run once found; v0.13.0: an empty answer is not kept, so a failed
         read is tried again rather than switching the guard off for good."""
         found = self._reg("_my_macs_found")
         if not found.get("macs"):
@@ -3254,7 +3264,7 @@ class Plugin(indigo.PluginBase):
 
     def _my_addresses(self, controller):
         """This Mac's own addresses, found once for each controller a run (an
-        empty answer is asked again next time, v0.12.1)."""
+        empty answer is asked again next time, v0.13.0)."""
         found = self._reg("_my_addrs")
         if not found.get(controller.id):
             found[controller.id] = client_control.local_addresses(self._controller_host(controller))
@@ -3265,7 +3275,7 @@ class Plugin(indigo.PluginBase):
         the checks. Never signs in during a refused-sign-in wait, and never
         sends to a controller that is not answering.
 
-        v0.12.1 (review 16-12-2026): a lost reply is "may have", arms the
+        v0.13.0 (review 16-12-2026): a lost reply is "may have", arms the
         once-a-minute wait and is read back, never sent again blind; a block is
         refused when this Mac's own addresses cannot be read, and for the
         client at the controller's own address."""
@@ -3360,7 +3370,7 @@ class Plugin(indigo.PluginBase):
     def _say_block_result(self, device, session, cache, mac, want_blocked, title, sure=True):
         """Read the controller's record of this client back, and say whether it
         now shows what was asked. A yes from the controller is not the proof.
-        v0.12.1: the read waits ACTION_READ_SECONDS at most (it runs on the
+        v0.13.0: the read waits ACTION_READ_SECONDS at most (it runs on the
         callback thread), and after a lost reply (sure False) a record that
         does not show it reads as "not done, as far as can be seen"."""
         try:
@@ -3452,7 +3462,7 @@ class Plugin(indigo.PluginBase):
     def action_set_tx_power(self, action, device):
         """v0.9.0: set one band's transmit power on this AP, then poll at once.
 
-        v0.12.1 (review 16-12-2026): like the other writes, nothing is sent to
+        v0.13.0 (review 16-12-2026): like the other writes, nothing is sent to
         a controller that is not answering, and this never signs in; one band
         of one access point is changed at most once in TX_POWER_WAIT_SECONDS; a
         call with no band or power mode (a script) is refused rather than given
@@ -3595,7 +3605,7 @@ class Plugin(indigo.PluginBase):
     def _poe_refusal(self, controller_id, cache, row, idx):
         """poe_ports.power_cycle_refusal with what the plugin knows: the other
         UniFi devices (a port feeding a switch or gateway is refused), the
-        clients, and this Mac's own addresses (v0.12.1)."""
+        clients, and this Mac's own addresses (v0.13.0)."""
         try:
             controller = indigo.devices[controller_id]
             mine, own = self._my_addresses(controller), self._my_macs()
@@ -3978,7 +3988,7 @@ class Plugin(indigo.PluginBase):
 
     def _min_rssi_target(self, valuesDict):
         """(target dBm, band) from the menu dialog, or None after logging why
-        (v0.12.1: the range is checked here, for the preview and the apply
+        (v0.13.0: the range is checked here, for the preview and the apply
         alike, so a value the preview takes cannot fail on every AP later)."""
         raw = str((valuesDict or {}).get("minRssi", "-70")).strip()
         try:
@@ -4000,7 +4010,7 @@ class Plugin(indigo.PluginBase):
 
     def _min_rssi_controllers(self, valuesDict):
         """_each_controller, limited to the one chosen in the dialog when it
-        has a controller menu (v0.12.1; no choice means every controller)."""
+        has a controller menu (v0.13.0; no choice means every controller)."""
         chosen = _as_int((valuesDict or {}).get("unifi_controller"), 0)
         for dev, session in self._each_controller():
             if chosen and dev.id != chosen:
@@ -4016,7 +4026,7 @@ class Plugin(indigo.PluginBase):
         Zigbee repeater among them. Nobody should apply this setting without
         first seeing that list.
 
-        v0.12.1 (review 16-12-2026): it says it is safe only when at least one
+        v0.13.0 (review 16-12-2026): it says it is safe only when at least one
         controller was read, and a client with no signal figure is listed on
         its own instead of being read as 0 dBm.
         """
@@ -4084,7 +4094,7 @@ class Plugin(indigo.PluginBase):
         called a success: a 200 from the controller means the document was
         accepted, not that the field was stored.
 
-        v0.12.1 (review 16-12-2026): the checkboxes are read with as_bool; a
+        v0.13.0 (review 16-12-2026): the checkboxes are read with as_bool; a
         call that does not say whether it is a dry run is one; a dry run's
         closing line counts what would change; a change the controller took
         but that could not be read back is counted on its own.

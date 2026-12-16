@@ -7,6 +7,16 @@ nav_order: 9
 
 The newest version is at the top.
 
+## 0.13.1 — 16 December 2026
+
+**Three fixes found when the 0.13.0 work was checked again by a second reader.**
+
+- **A refused change signs in again at most once in five minutes.** In 0.13.0 a write the controller refused led to a fresh sign-in every time. Locate and Stop Locating have no wait of their own, so a trigger that ran them over and over against a controller refusing changes could sign in on every run and get the account locked out for a while. Inside the five minutes the refusal is simply reported.
+- **No answer to the API key check falls back to the password.** When the controller is slow to answer the key check and a username and password are set, the plugin now signs in with those, as it does when the key is refused, and says so once. The key is tried again at the next sign-in.
+- **A port device clears its switch's offline time when the switch is back.** Before, only a switch or access point device did that, so with port devices alone a second drop-out could start with no grace time and report every port as lost.
+- Comments in the code that named 0.12.1 now say 0.13.0, the version those changes were released in.
+- **Built from the documents, not yet proven:** none of these has been seen on a real controller yet.
+
 ## 0.13.0 — 16 December 2026
 
 **The first deep review of the whole plugin: 102 faults found by six readers, each checked by a second reader, all put right but a few noted below.**

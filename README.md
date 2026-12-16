@@ -2,7 +2,7 @@
 
 **See how well your UniFi Wi-Fi is working from Indigo, and which settings are holding it back.**
 
-**Version:** 0.13.0 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later and a UniFi controller
+**Version:** 0.13.1 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later and a UniFi controller
 
 **[Read the full guide](https://highsteads.github.io/UniFiHealth/)** — setting up, what everything means, and what to do when something goes wrong.
 
@@ -55,6 +55,8 @@ The December 2026 review added a few reads of its own that are also **built from
 The [full guide](https://highsteads.github.io/UniFiHealth/) goes through each step, explains every setting, and covers what to do if something does not work.
 
 ## What's new
+
+**v0.13.1** — Three small fixes found when the 0.13.0 work was checked again. A change the controller refuses now leads to a fresh sign-in at most once in five minutes, so a trigger that keeps asking an access point to flash its light cannot sign in over and over and get the account locked out. When the controller does not answer the API key check in time, the plugin signs in with the username and password instead of failing the whole check. A port device now notices when its switch is back, so the next time the switch drops out it gets its full grace time again.
 
 **v0.13.0** — The first deep review of the whole plugin, and 102 faults put right. The one that mattered most: on a Dream Router or Dream Machine the router has its own access point device, and **Restart Access Point** sent to it would restart the whole router, internet and controller with it, so the plugin now refuses that and restarts any one access point at most once in ten minutes. When the controller's reply to a command is lost the plugin says it may have acted, waits and checks, and never sends it again blind. A problem with one access point, switch or client no longer stops the rest of the check, a device that was already offline stays off when the plugin restarts instead of showing On, and a missing reading is left alone rather than shown as 0. A console on a port other than 443 now works, auto-remove waits for three checks and half an hour and never acts on an empty or error answer, and the PoE port list names what each port feeds and refuses the port carrying this Mac or another switch. The full list is in the [version history](https://highsteads.github.io/UniFiHealth/changelog.html).
 
