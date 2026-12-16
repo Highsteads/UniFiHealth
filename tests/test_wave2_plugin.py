@@ -108,7 +108,10 @@ def test_a_switch_device_gets_the_row_states_and_a_gateway_is_not_a_switch(monke
 
 
 def test_an_offline_switch_waits_out_the_grace_period(monkeypatch):
-    sw = dev(30, "unifiSwitch", SW, {"unifi_controller": str(CTRL)})
+    # review 16-12-2026: inside the grace time the stored on/off state is left
+    # alone (it was written True), so this switch starts as one that was on
+    sw = dev(30, "unifiSwitch", SW, {"unifi_controller": str(CTRL)},
+             states={"onOffState": True})
     p = plugin(monkeypatch, sw)
     p.switch_devices = {30: CTRL}
     p.controllers[CTRL]["devices_by_mac"][SW]["state"] = 0
@@ -148,6 +151,7 @@ def test_an_offline_switch_makes_its_ports_unknown_not_down(monkeypatch):
                states={"linkState": "up"})
     p = plugin(monkeypatch, port)
     p.port_devices = {31: CTRL}
+    p.ap_offline_grace_secs = 0     # review 16-12-2026: past the grace time
     p.controllers[CTRL]["devices_by_mac"][SW]["state"] = 0
     p._update_port(port)
     assert port.states["linkState"] == "unknown" and not p._fire_event.called
@@ -352,7 +356,11 @@ def test_a_failed_known_clients_read_never_fails_the_poll(monkeypatch):
     p, c = client(monkeypatch, row={"mac": PHONE})
     p.session.get_known_clients.side_effect = TimeoutError("slow")
     p._refresh_known_clients(MOD.indigo.devices[CTRL], p.controllers[CTRL], p.session)
-    assert not p.logger.warning.called and not p.logger.error.called
+    # review 16-12-2026: one warning per run, as Blocked cannot be known then
+    assert p.logger.warning.call_count == 1 and not p.logger.error.called
+    p.clock[0] += MOD.KNOWN_CLIENTS_SECONDS + 1
+    p._refresh_known_clients(MOD.indigo.devices[CTRL], p.controllers[CTRL], p.session)
+    assert p.logger.warning.call_count == 1 and p.controllers[CTRL].get("poll_ok")
 
 
 # ── port devices from the menu ───────────────────────────────────────────────
@@ -485,8 +493,10 @@ def test_a_forgotten_switch_is_removed_after_the_grace_polls_and_a_port_never(mo
     delete = MagicMock()
     monkeypatch.setattr(MOD.indigo, "device", types.SimpleNamespace(delete=delete))
     p._reap_removed_switches = MOD.Plugin._reap_removed_switches.__get__(p)
+    # review 16-12-2026: the grace is three checks AND half an hour
     for _ in range(MOD.AP_REMOVE_GRACE_POLLS - 1):
         p._reap_removed_switches(CTRL, set())
+        p.clock[0] += MOD.AP_REMOVE_GRACE_SECONDS / 2
     assert not delete.called
     p._reap_removed_switches(CTRL, set())
     delete.assert_called_once_with(sw)
@@ -521,7 +531,12 @@ def test_a_poll_runs_the_switch_steps(monkeypatch):
     p._refresh_known_clients = lambda c, cache, s: seen.append("known")
     c = churn.FakeDev()
     p.deviceStartComm(c)
-    p._session_for = lambda d: (p.controllers[d.id].__setitem__("session", churn.FakeSession())
+
+    class Listing(churn.FakeSession):      # review 16-12-2026: an empty list is never reaped
+        def get_devices(self):
+            return [{"mac": "aa:bb:cc:00:00:99", "type": "usw", "state": 1}]
+
+    p._session_for = lambda d: (p.controllers[d.id].__setitem__("session", Listing())
                                 or p.controllers[d.id]["session"])
     p._poll_controller(c)
     assert seen == ["create", "reap", "known"]

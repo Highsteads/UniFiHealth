@@ -1,7 +1,7 @@
 #! /usr/bin/env python
 # -*- coding: utf-8 -*-
 # Filename:    presence_fusion.py
-# Description: Pure presence-fusion decision logic for UniFi Health — combines
+# Description: Pure presence-fusion decision logic for UniFi Health - combines
 #              the Wi-Fi witness (client associated with the network) with an
 #              optional geofence witness (a switch flipped by a phone's
 #              HomeKit leave/arrive automation). No indigo import, so it is
@@ -18,8 +18,8 @@
 #   yes         | away     | home    | GPS wobble can't fake "away" while the
 #               |          |         | phone is demonstrably on the house Wi-Fi
 #   no          | home     | home    | phone napping its Wi-Fi / Wi-Fi off at
-#               |          |         | home — the geofence vouches for it
-#   no          | away     | AWAY    | immediately — no away_minutes wait; this
+#               |          |         | home - the geofence vouches for it
+#   no          | away     | AWAY    | immediately - no away_minutes wait; this
 #               |          |         | is the fast exit path
 #
 # Known residual failure mode (documented, accepted): if a phone's "leave"

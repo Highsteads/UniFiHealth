@@ -18,7 +18,7 @@
         <Label>Presence: away after (minutes):</Label>
     </Field>
     <Field id="hlpAway" type="label" fontSize="mini" alignWithControl="true">
-        <Label>Phones drop off WiFi briefly all the time (sleep, walking between rooms) — the away delay stops presence flapping. Home is instant, away is patient.</Label>
+        <Label>Phones drop off WiFi briefly all the time (sleep, walking between rooms) - the away delay stops presence flapping. Home is instant, away is patient.</Label>
     </Field>
 
     <Field id="sep1" type="separator"/>
@@ -37,8 +37,8 @@
     <Field id="label_autoRemoveAPs_info" type="label">
         <Label>Delete the Indigo device when its access point or switch is forgotten by the controller. One still used by a trigger, schedule or control page is kept and flagged, never deleted. Port devices are never removed automatically.</Label>
     </Field>
-    <Field id="apOfflineGraceMinutes" type="textfield" defaultValue="3" tooltip="Minutes an AP must be continuously off the controller before it's marked Offline. Rides out reboots / firmware upgrades so they don't fire 'AP down' alerts; a real outage still alerts after this long. 0 = mark offline immediately.">
-        <Label>AP offline grace (minutes):</Label>
+    <Field id="apOfflineGraceMinutes" type="textfield" defaultValue="3" tooltip="Minutes an access point or switch must be continuously off the controller before it is marked Offline. Rides out restarts and firmware upgrades so they do not fire 'turned off' triggers; a real outage still shows after this long. 0 = mark it offline at once.">
+        <Label>AP and switch offline grace (minutes):</Label>
     </Field>
     <Field id="pushoverAlerts" type="checkbox" defaultValue="false">
         <Label>Pushover WiFi alerts:</Label>

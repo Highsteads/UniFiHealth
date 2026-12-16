@@ -44,7 +44,7 @@
         <CallbackMethod>menu_preview_min_rssi</CallbackMethod>
         <ConfigUI>
             <Field id="warn" type="label" fontSize="small">
-                <Label>Minimum RSSI DISCONNECTS clients below the threshold. It does not steer them to a nearer AP — if the AP kicking them is already the closest one, they have nowhere to go and will reconnect and be kicked again. Always preview before applying.</Label>
+                <Label>Minimum RSSI DISCONNECTS clients below the threshold. It does not steer them to a nearer AP - if the AP kicking them is already the closest one, they have nowhere to go and will reconnect and be kicked again. Always preview before applying.</Label>
             </Field>
             <Field id="band" type="menu" defaultValue="ng">
                 <Label>Band:</Label>
