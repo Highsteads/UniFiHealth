@@ -274,7 +274,9 @@ def test_a_controller_without_stored_tests_reports_the_failure_as_before():
     for session in (Stored([]), Stored(error=RuntimeError("HTTP 404")), None, object()):
         p, cache, out = _morning(session)
         assert out["speedtestStatus"] == "Error", session
-        assert out["gatewayCpu"] == 0            # the rest of the block still ran
+        # the rest of the block still ran (review 16-12-2026: with no gateway
+        # figures in the record, gatewayCpu is left alone rather than set to 0)
+        assert out["speedtestAgeHours"] >= 0 and "gatewayCpu" not in out
 
 
 def test_a_read_that_goes_wrong_is_asked_again_at_the_next_check():

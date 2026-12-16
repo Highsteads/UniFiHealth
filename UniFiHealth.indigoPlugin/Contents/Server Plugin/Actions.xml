@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <Actions>
 
-    <!-- AP commands via cmd/devmgr (a command endpoint — may work even where
+    <!-- AP commands via cmd/devmgr (a command endpoint - may work even where
          config-REST writes do not). Target a UniFi Access Point device. -->
 
     <Action id="restartAP" deviceFilter="self.unifiAP" uiPath="DeviceActions">

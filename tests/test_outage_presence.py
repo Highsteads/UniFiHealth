@@ -239,6 +239,11 @@ def test_wifi_only_away_is_not_delayed_by_an_outage(monkeypatch):
     session.dead = False
     session.clients = []
     p._poll_cycle()
+    # review 16-12-2026: after a gap, away needs a second answer without the
+    # phone (one missed answer can be a phone napping), but no more than that
+    assert phone.states["presence"] == "home"
+    clock[0] += 60
+    p._poll_cycle()
     assert phone.states["presence"] == "away"
 
 

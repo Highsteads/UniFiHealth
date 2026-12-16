@@ -2,9 +2,9 @@
 <Devices>
 
     <!-- ============================================================= -->
-    <!-- UniFi Controller — one per controller. Creds resolve from      -->
-    <!-- IndigoSecrets.py (UNIFI_*) first, then these fields, then       -->
-    <!-- PluginConfig. Leave blank to use IndigoSecrets.py.              -->
+    <!-- UniFi Controller - one per controller. Creds resolve from      -->
+    <!-- IndigoSecrets.py (UNIFI_*) first, then these fields. Leave      -->
+    <!-- blank to use IndigoSecrets.py.                                  -->
     <!-- ============================================================= -->
     <Device id="unifiController" type="custom">
         <Name>UniFi Controller</Name>
@@ -57,7 +57,7 @@
             <State id="worstClientSatisfaction"><ValueType>Integer</ValueType><TriggerLabel>Worst Client Satisfaction</TriggerLabel><ControlPageLabel>Worst Client Satisfaction</ControlPageLabel></State>
             <State id="auditIssues"><ValueType>Integer</ValueType><TriggerLabel>Config Audit Issue Count</TriggerLabel><ControlPageLabel>Config Audit Issue Count</ControlPageLabel></State>
 
-            <!-- v0.5.0 — Internet / WAN health (the controller's own www+wan probe + periodic ISP speedtest) -->
+            <!-- v0.5.0 - Internet / WAN health (the controller's own www+wan probe + periodic ISP speedtest) -->
             <State id="wanStatus"><ValueType>String</ValueType><TriggerLabel>WAN/Internet Status</TriggerLabel><ControlPageLabel>WAN/Internet Status</ControlPageLabel></State>
             <State id="wanIp"><ValueType>String</ValueType><TriggerLabel>Public WAN IP</TriggerLabel><ControlPageLabel>Public WAN IP</ControlPageLabel></State>
             <State id="internetLatencyMs"><ValueType>Integer</ValueType><TriggerLabel>Internet Latency (ms)</TriggerLabel><ControlPageLabel>Internet Latency (ms)</ControlPageLabel></State>
@@ -69,14 +69,14 @@
             <State id="gatewayCpu"><ValueType>Integer</ValueType><TriggerLabel>Gateway CPU %</TriggerLabel><ControlPageLabel>Gateway CPU %</ControlPageLabel></State>
             <State id="gatewayMem"><ValueType>Integer</ValueType><TriggerLabel>Gateway Memory %</TriggerLabel><ControlPageLabel>Gateway Memory %</ControlPageLabel></State>
 
-            <!-- v0.5.0 — client intelligence roll-ups -->
+            <!-- v0.5.0 - client intelligence roll-ups -->
             <State id="numWired"><ValueType>Integer</ValueType><TriggerLabel>Wired Clients</TriggerLabel><ControlPageLabel>Wired Clients</ControlPageLabel></State>
             <State id="numWireless"><ValueType>Integer</ValueType><TriggerLabel>Wireless Clients</TriggerLabel><ControlPageLabel>Wireless Clients</ControlPageLabel></State>
             <State id="numLegacyClients"><ValueType>Integer</ValueType><TriggerLabel>Legacy (a/b/g) Clients</TriggerLabel><ControlPageLabel>Legacy (a/b/g) Clients</ControlPageLabel></State>
             <State id="wifiGenJson"><ValueType>String</ValueType><TriggerLabel>Wi-Fi Generation Mix (JSON)</TriggerLabel><ControlPageLabel>Wi-Fi Generation Mix (JSON)</ControlPageLabel></State>
             <State id="worstClientsJson"><ValueType>String</ValueType><TriggerLabel>Worst Clients (JSON)</TriggerLabel><ControlPageLabel>Worst Clients (JSON)</ControlPageLabel></State>
 
-            <!-- v0.5.0 — firmware + RF neighbourhood -->
+            <!-- v0.5.0 - firmware + RF neighbourhood -->
             <State id="apsNeedingUpdate"><ValueType>Integer</ValueType><TriggerLabel>APs Needing Firmware Update</TriggerLabel><ControlPageLabel>APs Needing Firmware Update</ControlPageLabel></State>
             <State id="neighbourApCount"><ValueType>Integer</ValueType><TriggerLabel>Neighbour APs Visible</TriggerLabel><ControlPageLabel>Neighbour APs Visible</ControlPageLabel></State>
             <State id="rfJson"><ValueType>String</ValueType><TriggerLabel>RF Neighbourhood (JSON)</TriggerLabel><ControlPageLabel>RF Neighbourhood (JSON)</ControlPageLabel></State>
@@ -85,14 +85,14 @@
     </Device>
 
     <!-- ============================================================= -->
-    <!-- UniFi Access Point — auto-discovered. Curated health + audit.  -->
+    <!-- UniFi Access Point - auto-discovered. Curated health + audit.  -->
     <!-- ============================================================= -->
     <Device id="unifiAP" type="sensor">
         <Name>UniFi Access Point</Name>
         <ConfigUI>
             <Field id="SupportsOnState" type="checkbox" defaultValue="true" hidden="true"/>
             <Field id="SupportsSensorValue" type="checkbox" defaultValue="false" hidden="true"/>
-            <Field id="SupportsStatusRequest" type="checkbox" defaultValue="false" hidden="true"/>
+            <Field id="SupportsStatusRequest" type="checkbox" defaultValue="true" hidden="true"/>
             <Field id="unifi_controller" type="menu">
                 <Label>UniFi Controller:</Label>
                 <List class="self" method="get_controller_list" dynamicReload="true"/>
@@ -142,7 +142,7 @@
                  the Dashboards WiFi AP detail page. -->
             <State id="clientsJson"><ValueType>String</ValueType><TriggerLabel>Connected Clients (JSON)</TriggerLabel><ControlPageLabel>Connected Clients (JSON)</ControlPageLabel></State>
 
-            <!-- v0.5.0 — hardware health, uplink, firmware, RF neighbours -->
+            <!-- v0.5.0 - hardware health, uplink, firmware, RF neighbours -->
             <State id="apState"><ValueType>String</ValueType><TriggerLabel>Device State</TriggerLabel><ControlPageLabel>Device State</ControlPageLabel></State>
             <State id="firmwareVersion"><ValueType>String</ValueType><TriggerLabel>Firmware Version</TriggerLabel><ControlPageLabel>Firmware Version</ControlPageLabel></State>
             <State id="firmwareUpgradable"><ValueType>Boolean</ValueType><TriggerLabel>Firmware Update Available</TriggerLabel><ControlPageLabel>Firmware Update Available</ControlPageLabel></State>
@@ -160,15 +160,11 @@
         <UiDisplayStateId>apSummary</UiDisplayStateId>
     </Device>
 
-    <!-- ============================================================= -->
-    <!-- UniFi Client — opt-in, for the devices you care about          -->
-    <!-- (e.g. the Shelly plugs). Presence + signal/satisfaction.       -->
-    <!-- ============================================================= -->
     <!-- Geofence Switch (v0.6.1): a plain status switch for phone geofences.
          Expose it to Apple Home (HomeKitLink-Siri etc.) and let the phone's
-         "when I leave/arrive home" automations flip it — ON = inside the home
+         "when I leave/arrive home" automations flip it - ON = inside the home
          zone. It performs no action of its own; it just holds the state the
-         presence fusion reads. NB type="relay" → native onOffState (do NOT
+         presence fusion reads. NB type="relay" -> native onOffState (do NOT
          declare it) and actionControlDevice is implemented in plugin.py. -->
     <!-- ============================================================= -->
     <!-- UniFi Switch (v0.12.0) - auto-created per switch, like an AP.  -->
@@ -179,7 +175,7 @@
         <ConfigUI>
             <Field id="SupportsOnState" type="checkbox" defaultValue="true" hidden="true"/>
             <Field id="SupportsSensorValue" type="checkbox" defaultValue="false" hidden="true"/>
-            <Field id="SupportsStatusRequest" type="checkbox" defaultValue="false" hidden="true"/>
+            <Field id="SupportsStatusRequest" type="checkbox" defaultValue="true" hidden="true"/>
             <Field id="unifi_controller" type="menu">
                 <Label>UniFi Controller:</Label>
                 <List class="self" method="get_controller_list" dynamicReload="true"/>
@@ -229,7 +225,7 @@
         <ConfigUI>
             <Field id="SupportsOnState" type="checkbox" defaultValue="true" hidden="true"/>
             <Field id="SupportsSensorValue" type="checkbox" defaultValue="false" hidden="true"/>
-            <Field id="SupportsStatusRequest" type="checkbox" defaultValue="false" hidden="true"/>
+            <Field id="SupportsStatusRequest" type="checkbox" defaultValue="true" hidden="true"/>
             <Field id="unifi_controller" type="menu">
                 <Label>UniFi Controller:</Label>
                 <List class="self" method="get_controller_list" dynamicReload="true"/>
@@ -272,17 +268,21 @@
         <Name>Geofence Switch</Name>
         <ConfigUI>
             <Field id="hlp" type="label" fontSize="small">
-                <Label>A pure status switch — flip it from Apple Home ("when I leave/arrive home" automations via HomeKitLink-Siri), then pair it in a UniFi WiFi Client's "Geofence switch" setting. ON = inside the home zone. No other configuration needed.</Label>
+                <Label>A pure status switch - flip it from Apple Home ("when I leave/arrive home" automations via HomeKitLink-Siri), then pair it in a UniFi WiFi Client's "Geofence switch" setting. ON = inside the home zone. No other configuration needed.</Label>
             </Field>
         </ConfigUI>
     </Device>
 
+    <!-- ============================================================= -->
+    <!-- UniFi Client - opt-in, for the devices you care about          -->
+    <!-- (e.g. the Shelly plugs). Presence + signal/satisfaction.       -->
+    <!-- ============================================================= -->
     <Device id="unifiClient" type="sensor">
         <Name>UniFi WiFi Client</Name>
         <ConfigUI>
             <Field id="SupportsOnState" type="checkbox" defaultValue="true" hidden="true"/>
             <Field id="SupportsSensorValue" type="checkbox" defaultValue="false" hidden="true"/>
-            <Field id="SupportsStatusRequest" type="checkbox" defaultValue="false" hidden="true"/>
+            <Field id="SupportsStatusRequest" type="checkbox" defaultValue="true" hidden="true"/>
             <Field id="unifi_controller" type="menu">
                 <Label>UniFi Controller:</Label>
                 <List class="self" method="get_controller_list" dynamicReload="true"/>
@@ -292,7 +292,7 @@
                 <Label>Client:</Label>
                 <List class="self" method="get_client_list" dynamicReload="true"/>
             </Field>
-            <Field id="geofence_device" type="menu" defaultValue="0" tooltip="Optional: an on/off device flipped by this phone's HomeKit leave/arrive automations (ON = inside the home zone). Fuses with Wi-Fi: home when either witness says home, and away the moment the geofence says gone — no 10-minute wait.">
+            <Field id="geofence_device" type="menu" defaultValue="0" tooltip="Optional: an on/off device flipped by this phone's HomeKit leave/arrive automations (ON = inside the home zone). Fuses with Wi-Fi: home when either witness says home, and away the moment the geofence says gone - no 10-minute wait.">
                 <Label>Geofence switch (optional):</Label>
                 <List class="self" method="get_geofence_device_list" dynamicReload="true"/>
             </Field>
@@ -316,11 +316,14 @@
             <State id="minutesSinceSeen"><ValueType>Integer</ValueType><TriggerLabel>Minutes Since Seen</TriggerLabel><ControlPageLabel>Minutes Since Seen</ControlPageLabel></State>
             <State id="lastSeenEpoch"><ValueType>Integer</ValueType><TriggerLabel>Last Seen (epoch)</TriggerLabel><ControlPageLabel>Last Seen (epoch)</ControlPageLabel></State>
             <State id="presenceChangedUi"><ValueType>String</ValueType><TriggerLabel>Presence Changed At</TriggerLabel><ControlPageLabel>Presence Changed At</ControlPageLabel></State>
-            <!-- Geofence fusion (v0.6.0): which witness produced the verdict —
+            <!-- Geofence fusion (v0.6.0): which witness produced the verdict -
                  wifi / geofence / wifi+geofence. -->
             <State id="presenceSource"><ValueType>String</ValueType><TriggerLabel>Presence Source</TriggerLabel><ControlPageLabel>Presence Source</ControlPageLabel></State>
             <!-- v0.12.0: from the controller's records of every client it has seen. -->
             <State id="blocked"><ValueType>Boolean</ValueType><TriggerLabel>Blocked on the Controller</TriggerLabel><ControlPageLabel>Blocked on the Controller</ControlPageLabel></State>
+            <!-- Review 16-12-2026: false until the controller's records have been read, so a
+                 false Blocked can be told apart from never read. -->
+            <State id="blockedKnown"><ValueType>Boolean</ValueType><TriggerLabel>Blocked State Known</TriggerLabel><ControlPageLabel>Blocked State Known</ControlPageLabel></State>
         </States>
         <UiDisplayStateId>clientSummary</UiDisplayStateId>
     </Device>
