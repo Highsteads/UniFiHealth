@@ -8,8 +8,8 @@
 #              uptime, firmware) plus the cellular backup fields when a
 #              mobile broadband device is there. No Indigo and no network.
 # Author:      CliveS & Claude Opus 5.5
-# Date:        16-12-2026
-# Version:     1.0
+# Date:        17-12-2026
+# Version:     1.1 (link speed of a PPPoE line is the cable's)
 #
 # Where the field names come from (all "Built from the documents, not yet
 # proven" until a user's gateway shows them):
@@ -117,6 +117,49 @@ def active_wan(row, ports=None):
     return ""
 
 
+VIRTUAL_UPLINK_PREFIXES = ("ppp", "wg", "tun", "l2tp", "gre", "ipsec")
+
+
+def _uplink_is_virtual(uplink):
+    """True when the internet line runs over a software link, such as a
+    PPPoE session (ppp0), rather than straight over a port."""
+    name = str(uplink.get("name") or uplink.get("ifname") or "").lower()
+    if name.startswith(VIRTUAL_UPLINK_PREFIXES):
+        return True
+    physical = uplink.get("physical_ports")
+    return isinstance(physical, list) and bool(physical)
+
+
+def link_speed(row, ports=None, in_use=None):
+    """The speed in Mb/s of the cable the internet line runs over, or None.
+
+    A PPPoE line's uplink is the session (ppp0), a software link with no
+    wire speed of its own: a UniFi Dream Router 7 reports speed and
+    max_speed 10000 for it whatever the cable does (measured 17-12-2026).
+    So for a software link take the physical port it names in
+    uplink.physical_ports from port_table, then the WAN port in use; the
+    uplink's own figure is used only when it is a real port."""
+    ports = wan_ports(row) if ports is None else ports
+    uplink = row.get("uplink") if isinstance(row.get("uplink"), dict) else {}
+    if not _uplink_is_virtual(uplink):
+        return _int(uplink.get("speed"))
+    physical = uplink.get("physical_ports")
+    wanted = {_int(n) for n in physical} if isinstance(physical, list) else set()
+    wanted.discard(None)
+    for port in row.get("port_table") or []:
+        if not isinstance(port, dict) or _int(port.get("port_idx")) not in wanted:
+            continue
+        if port.get("up") is True:
+            speed = _int(port.get("speed"))
+            if speed:
+                return speed
+    if in_use:
+        for port in ports:
+            if port["label"] == in_use and port["up"] is not False and port["speed"]:
+                return port["speed"]
+    return None
+
+
 def temperatures(row):
     """[(name, degrees)] from the row, newest form first: temperatures (a
     list of {name, value}), else system-stats temps (a dict of name to text
@@ -222,7 +265,7 @@ def gateway_states(row, devices_by_mac=None):
         value = _int(sysst.get(field))
         if value is not None:
             states.append({"key": key, "value": value})
-    speed = _int(uplink.get("speed"))
+    speed = link_speed(row, ports, in_use)
     if speed is not None:
         states.append({"key": "linkSpeedMbps", "value": speed})
     wan_up = _int(uplink.get("uptime"))
@@ -237,7 +280,10 @@ def gateway_states(row, devices_by_mac=None):
             continue
         states.append({"key": f"{prefix}Present", "value": True})
         states.append({"key": f"{prefix}Ip", "value": port["ip"]})
-        states.append({"key": f"{prefix}SpeedMbps", "value": port["speed"]})
+        # A port that is down has no speed: the controller can still carry a
+        # stale figure for it (a UDR7's empty SFP+ port reads 10).
+        states.append({"key": f"{prefix}SpeedMbps",
+                       "value": 0 if port["up"] is False else port["speed"]})
         if port["up"] is not None:
             states.append({"key": f"{prefix}Up", "value": port["up"]})
         states.append({"key": f"{prefix}Summary", "value": port_words(port)})

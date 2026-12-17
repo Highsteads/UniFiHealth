@@ -4,10 +4,14 @@
 # Description: UniFi Health - WiFi health, client/presence and a config audit
 #              for UniFi controllers (UDM/UDR + legacy). Read-mostly; cmd/devmgr
 #              actions for AP restart / locate and a PoE port power cycle.
-# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (0.7.3-0.9.3, 0.11.0-0.11.1); Claude Fable 5.2 (0.10.0-0.10.1); Claude Opus 5.5 (0.13.0-0.14.0); Claude Sonnet 5.5 (0.12.0)
-# Date:        16-12-2026
-# Version:     0.14.0
+# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (0.7.3-0.9.3, 0.11.0-0.11.1); Claude Fable 5.2 (0.10.0-0.10.1); Claude Opus 5.5 (0.13.0-0.14.1); Claude Sonnet 5.5 (0.12.0)
+# Date:        17-12-2026
+# Version:     0.14.1
 #
+# v0.14.1 (17-12-2026): the gateway's link speed is the cable's. On a PPPoE
+#   line the uplink is the session (ppp0), which a UDR7 reports at 10000 Mb/s
+#   whatever the cable does; the speed now comes from the port it runs over.
+#   A WAN port that is down reads 0, not a stale figure.
 # v0.14.0 (16-12-2026): GATEWAY DEVICE, PICKED-DEVICE TRIGGERS, SWITCH AND AP
 #   CONTROLS, FULLER CLIENTS, RECORD DUMP, SITE, NEVER CHANGE THE NETWORK
 #   (docs/changelog.md). New modules gateway.py, network_events.py,
@@ -405,7 +409,7 @@ UNPROVEN_WORDS = {
 DEVICE_RESTART_WAIT_SECONDS = 600
 LED_WAIT_SECONDS = 60
 
-PLUGIN_VERSION = "0.14.0"
+PLUGIN_VERSION = "0.14.1"
 FOLDER_NAME = "UniFi Health"
 
 

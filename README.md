@@ -2,7 +2,7 @@
 
 **See how well your UniFi Wi-Fi is working from Indigo, and which settings are holding it back.**
 
-**Version:** 0.14.0 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later and a UniFi controller
+**Version:** 0.14.1 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later and a UniFi controller
 
 **[Read the full guide](https://highsteads.github.io/UniFiHealth/)** — setting up, what everything means, and what to do when something goes wrong.
 
@@ -66,6 +66,8 @@ UniFi Health runs happily alongside [durosity's UniFi plugin](https://github.com
 The [full guide](https://highsteads.github.io/UniFiHealth/) goes through each step, explains every setting, and covers what to do if something does not work.
 
 ## What's new
+
+**v0.14.1** — The gateway's link speed now shows the speed of the cable the internet line runs over. On a broadband line that signs in with PPPoE, as many UK fibre lines do, it used to show the router's made-up 10,000 Mb/s for the sign-in itself. An internet port that is down now reads no speed instead of a leftover figure. **Proven here** on a UniFi Dream Router 7.
 
 **v0.14.0** — A **UniFi Gateway** device for each gateway, read only: both internet ports and which is in use, link speed, temperatures, CPU, memory, uptime and firmware, and a cellular backup's details when one is fitted. Every trigger about one device can now be set to one device, and there are four new ones: **The Internet Line Was Lost**, **The Internet Line Came Back**, **A Firmware Update Is Waiting** and **A Client Joined the Network**, each run once per change and never at start-up. New actions **Locate Switch**, **Restart Switch**, **Light On**, **Light Off**, **Disable Access Point** and **Enable Access Point**, with the router, the last access point and the path to this Mac all refused. Clients show their address, network name, connected time, speeds and switch port, and **Create Devices for All Clients** lists before it makes. **Show a Device's Record in the Log** writes a masked record to help prove a new model. A **Site** setting on the controller, and a **Never change the network** setting that refuses every change. Everything new is built from the documents and not yet proven on a real network, and the Event Log says so the first time each part is used.
 

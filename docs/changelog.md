@@ -7,6 +7,10 @@ nav_order: 9
 
 The newest version is at the top.
 
+## 0.14.1 — 17 December 2026
+
+**The gateway's link speed is the cable's.** On a broadband line that signs in with PPPoE, as many UK fibre lines do, the line runs over a software link the router calls ppp0, and a UniFi Dream Router 7 reports 10,000 Mb/s for it whatever the cable does. The gateway's **Internet Link Speed** now comes from the port the line runs over, which UniFi names in its record, or failing that from the internet port in use, so this house's line reads 1,000 Mb/s, the speed of the cable to the fibre box. A line that runs straight over a port keeps the figure it had. An internet port that is down now reads no speed, not a leftover figure (the Dream Router's empty fibre socket read 10). **Proven here** on a UniFi Dream Router 7.
+
 ## 0.14.0 — 16 December 2026
 
 **A gateway device, triggers that pick their device, more controls for switches and access points, fuller clients, a record dump, a Site setting, and a setting that turns the plugin into a watcher only.** Everything in this version is **built from the documents, not yet proven** on a real network: the field names come from the controller's documented commands and from rows recorded in aiounifi's tests (MIT), and the Event Log says so once the first time each part is used.
