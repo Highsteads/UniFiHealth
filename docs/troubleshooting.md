@@ -96,6 +96,14 @@ Your controller runs UniFi Network 10 or later, which moved this setting off the
 
 The list shows devices connected to your network at that moment, and, once you have one UniFi WiFi Client device and a check has run, the devices the controller has blocked, marked **(blocked)**. Wake the phone, make sure it is on your Wi-Fi, then open the dialog again.
 
+## The controller's Event Stream State says "not supported" or stays on "reconnecting"
+
+Nothing is lost: the regular checks carry on and every device and older trigger works as before. **not supported** means the controller refused the live event stream, and the Event Log says why once. If the controller device signs in with an API key, the stream may need a username and password instead, with the API key left blank. **reconnecting** for more than ten minutes while the controller shows **Connected** gets one warning in the Event Log. Choose **Plugins → UniFi Health → Show Event Stream Status** and include what it writes if you ask for help. The stream is **built from the documents, not yet proven**, so a report either way is welcome. See [Live events](event-stream.md).
+
+## A Live Event trigger never runs
+
+Check that the controller device's **Event Stream State** is **connected**, then choose **Show Event Stream Status** and look at **Events by name**. If the event you are waiting for is not listed, the controller has not sent it. Which events a controller sends differs from one version of UniFi Network to another, and one project that reads this stream says sign-ins are never sent, so some of these triggers may never run on your controller. The older triggers on the [Actions and triggers](actions-and-triggers.md) page do not depend on the stream.
+
 ## A phone stays "away", or shows as a new device
 
 An iPhone can show itself to each network with a made-up hardware address that changes from time to time. On the phone, open **Settings → Wi-Fi**, tap your home network, set **Private Wi-Fi Address** to **Off** or **Fixed**, and then choose the phone again in its UniFi WiFi Client device, because its address will have changed.

@@ -49,6 +49,15 @@
         <Description>Page once with the cause (AP rebooted / controller unreachable) instead of the symptom flapping</Description>
     </Field>
 
+    <Field id="sep_events" type="separator"/>
+    <Field id="listenForEvents" type="checkbox" defaultValue="true">
+        <Label>Listen for controller events:</Label>
+        <Description>Hear restarts, roams, joins and alerts as they happen</Description>
+    </Field>
+    <Field id="label_listenForEvents" type="label" fontSize="small" fontColor="darkgray">
+        <Label>Keeps one connection open to the controller's live event stream. It only listens, and the regular checks carry on as before, so nothing is lost if the controller will not offer it. Untick to switch it off. Built from the documents, not yet proven on a real controller.</Label>
+    </Field>
+
     <Field id="sep_readonly" type="separator"/>
     <Field id="neverChangeNetwork" type="checkbox" defaultValue="false">
         <Label>Never change the network:</Label>

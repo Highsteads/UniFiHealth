@@ -92,6 +92,13 @@
             <State id="lastJoinedMac"><ValueType>String</ValueType><TriggerLabel>Last Client to Join (MAC)</TriggerLabel><ControlPageLabel>Last Client to Join (MAC)</ControlPageLabel></State>
             <State id="lastJoinedEssid"><ValueType>String</ValueType><TriggerLabel>Last Client to Join (Wi-Fi Network)</TriggerLabel><ControlPageLabel>Last Client to Join (Wi-Fi Network)</ControlPageLabel></State>
             <State id="lastJoinedNew"><ValueType>Boolean</ValueType><TriggerLabel>Last Client to Join Was New</TriggerLabel><ControlPageLabel>Last Client to Join Was New</ControlPageLabel></State>
+
+            <!-- v0.15.0 - the controller's live event stream -->
+            <State id="eventStreamState"><ValueType>String</ValueType><TriggerLabel>Event Stream State</TriggerLabel><ControlPageLabel>Event Stream State</ControlPageLabel></State>
+            <State id="eventStreamSince"><ValueType>String</ValueType><TriggerLabel>Event Stream State Since</TriggerLabel><ControlPageLabel>Event Stream State Since</ControlPageLabel></State>
+            <State id="lastEventText"><ValueType>String</ValueType><TriggerLabel>Last Controller Event</TriggerLabel><ControlPageLabel>Last Controller Event</ControlPageLabel></State>
+            <State id="eventsToday"><ValueType>Integer</ValueType><TriggerLabel>Controller Events Today</TriggerLabel><ControlPageLabel>Controller Events Today</ControlPageLabel></State>
+            <State id="lastEventEpoch"><ValueType>Integer</ValueType><TriggerLabel>Last Controller Event (epoch)</TriggerLabel><ControlPageLabel>Last Controller Event (epoch)</ControlPageLabel></State>
         </States>
         <UiDisplayStateId>status</UiDisplayStateId>
     </Device>

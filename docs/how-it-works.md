@@ -27,6 +27,10 @@ Each has a limit, so a trigger that fires over and over cannot keep hitting the 
 
 When the controller's reply to a command or a setting is lost on the way back, the plugin cannot know whether it acted. The Event Log says it **may have**, and the plugin reads back what happened at the next check, or straight away for a setting. It never sends the command again blind, because sending a restart or a power cycle twice is worse than not knowing for a minute.
 
+## Listening between checks
+
+Between checks the plugin also listens to the controller's live event stream, if the controller offers one and **Listen for controller events** is ticked. It is a single connection that stays open, on a thread of its own, and it uses the sign-in the checks already hold: it never signs in by itself. Twice a second the plugin looks at what has arrived. An event runs its trigger once, however often the controller sends it. News that a device you follow has joined, left or roamed brings the next check forward, at most once in 15 seconds and twice for one piece of news, and the check then updates the device in the usual way, so presence has one source of truth. If the stream drops the plugin reconnects, waiting 5 seconds at first and doubling up to 5 minutes, and the checks carry on throughout. Built from the documents, not yet proven. [Live events](event-stream.md) has the detail.
+
 ## Keeping the list of access points in step
 
 After each check, the plugin creates a device for any access point that does not have one yet, and files it in the **UniFi Health** folder. Each time the plugin starts it also moves all of its devices into that folder, creating the folder if it has gone.
@@ -146,7 +150,7 @@ The message vibrates rather than playing a sound, and the plugin sends at most o
 
 If you use SQL Logger to keep a history of your devices, it saves a row every time a device changes. Some of this plugin's states change at almost every check and are of no use in a chart, so the plugin adds them to each device's SQL Logger skip list:
 
-- on the controller, the three lists kept as text — **Wi-Fi Generation Mix**, **Worst Clients** and **RF Neighbourhood**
+- on the controller, the three lists kept as text — **Wi-Fi Generation Mix**, **Worst Clients** and **RF Neighbourhood** — and three that change with every live event, **Last Controller Event**, **Controller Events Today** and **Last Controller Event (epoch)**
 - on each access point, **Uptime**, **Connected Clients** and **Summary**
 - on each UniFi Switch, **Uptime** and **Summary**
 - on each UniFi Switch Port, **Summary**

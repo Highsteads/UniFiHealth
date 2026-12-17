@@ -130,6 +130,11 @@
         <CallbackMethod>testConnection</CallbackMethod>
     </MenuItem>
 
+    <MenuItem id="eventStreamStatus">
+        <Name>Show Event Stream Status</Name>
+        <CallbackMethod>menu_event_stream_status</CallbackMethod>
+    </MenuItem>
+
     <MenuItem id="sep_info" isSeparator="true"/>
 
     <MenuItem id="showPluginInfo">

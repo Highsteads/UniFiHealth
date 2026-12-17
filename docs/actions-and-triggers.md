@@ -64,6 +64,10 @@ To use one, create a new trigger, set its type to **UniFi Health**, and choose t
 
 New in 0.14.0: every trigger about one device can be set to one device, or left on **any**. The access point triggers list access points, the client triggers clients, the controller triggers controllers, and the firmware trigger access points, switches and gateways. The two port triggers keep their port list, and triggers made before 0.14.0 still run for any device. The new triggers are **built from the documents, not yet proven**. The Event Log names the access point and the problem each time one of the two settings check triggers runs.
 
+## Live event triggers
+
+The triggers whose names start **Live Event:** run from the controller's live event stream rather than from the regular checks: a device restarted, lost contact or came back, firmware updated, a device adopted, a switch overheating, a PoE overload, a rogue access point or DHCP server, radar, interference, a port blocked to stop a loop, an internet port failing over or coming back, a client roaming, a threat alert, an administrator signing in, and a controller update. There are eighteen, each can be set to one device, and each runs once for each event the controller sends. They are all **built from the documents, not yet proven**. [Live events](event-stream.md) lists every one and says how the stream works.
+
 ## Other useful device state triggers
 
 Every state on the [Your devices](devices.md) page can be used in an Indigo device state trigger. A few that are handy:

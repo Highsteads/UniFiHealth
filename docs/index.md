@@ -23,6 +23,7 @@ It talks straight to your UniFi **controller**, the UniFi Network application th
 - **Power-cycles a PoE port** on a UniFi switch, to restart a stuck camera or hub without a ladder, then checks what the switch reports afterwards, and says plainly when that cannot prove the port lost power. It names what each port feeds, and will not cut a switch's own uplink, a port feeding another switch, or the port the Mac running Indigo is on.
 - **Shows each switch and the ports you choose** (0.12.0): link, speed, PoE power, traffic and errors, with triggers when a port loses its link or gets it back. Built from the documents, not yet proven on this house.
 - **Blocks, unblocks or reconnects a Wi-Fi device** from an Indigo action (0.12.0), and shows which devices the controller has blocked. Built from the documents, not yet proven.
+- **Listens to the controller's live events** as they happen: a restart, a roam, radar, a PoE overload, an internet port failing over, with a trigger for each, and a phone you follow shown home or roaming without waiting for the next check. Built from the documents, not yet proven. See [Live events](event-stream.md).
 - **Signs in with an API key** if you have one (0.12.0), falling back to the username and password when the controller will not take it for these requests. Built from the documents, not yet proven.
 
 ## Where to go next
@@ -33,6 +34,7 @@ It talks straight to your UniFi **controller**, the UniFi Network application th
 | Know what each device shows in Indigo | [Your devices](devices.md) |
 | Understand what the plugin does behind the scenes | [How it works](how-it-works.md) |
 | Use its actions and triggers | [Actions and triggers](actions-and-triggers.md) |
+| Use the controller's live events and their triggers | [Live events](event-stream.md) |
 | Know what every setting does | [Settings](settings.md) |
 | Know what each item in the Plugins menu does | [The plugin menu](plugin-menu.md) |
 | Sort out a problem | [When something goes wrong](troubleshooting.md) |

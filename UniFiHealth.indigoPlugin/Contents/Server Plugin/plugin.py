@@ -337,6 +337,7 @@ import switch_ports  # noqa: E402
 import client_control  # noqa: E402
 import gateway as gateway_mod  # noqa: E402
 import network_events  # noqa: E402
+import event_hooks  # noqa: E402
 import record_dump  # noqa: E402
 import device_control  # noqa: E402
 
@@ -415,7 +416,9 @@ FOLDER_NAME = "UniFi Health"
 
 # v0.7.3: controller states whose history is JSON text no chart can use, and
 # which change on most polls. SQL Logger reads `sqlLoggerIgnoreStates`.
-SQL_LOGGER_CHURN_STATES = ("wifiGenJson", "worstClientsJson", "rfJson")
+# v0.15.0: the event stream's last event, count and time change with every event.
+SQL_LOGGER_CHURN_STATES = (("wifiGenJson", "worstClientsJson", "rfJson")
+                           + event_hooks.STREAM_CHURN_STATES)
 
 # v0.7.4: per device type. An AP's uptime ticks every poll and its two text
 # summaries change on most; a presence device's lastSeenEpoch moves whenever the
@@ -994,7 +997,7 @@ def ap_model_name(code):
     return _AP_MODEL_NAMES.get(code, code)
 
 
-class Plugin(indigo.PluginBase):
+class Plugin(event_hooks.EventStreamMixin, indigo.PluginBase):
     # v0.11.0: one plugin instance runs, so class-level locks are its own.
     # Each controller has its own session lock (_session_lock_for), so a
     # controller that is slow to sign in holds up nobody else's. _hold_lock:
@@ -1131,8 +1134,10 @@ class Plugin(indigo.PluginBase):
 
     def shutdown(self):
         """Save the PoE and client command limits, so a restart does not reset
-        them (review 16-12-2026)."""
+        them (review 16-12-2026). v0.15.0: the limits first, then the event
+        stream listeners are told to stop and waited for."""
         self._save_limits()
+        self._event_stream_stop_all()
 
     def _have_creds(self):
         """True only when IndigoSecrets.py supplies a complete credential set:
@@ -1178,7 +1183,9 @@ class Plugin(indigo.PluginBase):
                                 f"controller poll failed (will keep retrying quietly): {err}")
                         else:
                             self.logger.debug(f"controller poll failed x{poll_failures}: {err}")
-                self.sleep(2.0)
+                # v0.15.0: the same 2 second wait, with the controller's live
+                # event stream looked at four times in it.
+                self._events_between_polls(2.0)
         except self.StopThread:
             pass
 
@@ -1375,6 +1382,12 @@ class Plugin(indigo.PluginBase):
         return bool(cache and cache.get("poll_ok"))
 
     @staticmethod
+    def _indigo_device(dev_id):
+        """One Indigo device by id, for event_hooks (which does not import
+        indigo). Raises when there is none."""
+        return indigo.devices[dev_id]
+
+    @staticmethod
     def _now():
         import time
         return time.time()
@@ -1393,6 +1406,7 @@ class Plugin(indigo.PluginBase):
             except Exception as err:
                 self.logger.debug(f"stateListOrDisplayStateIdChanged({device.name}): {err}")
             self._keep_churn_out_of_sql_logger(device)
+            self._event_stream_start(device)   # v0.15.0: the live event stream
             self.next_update = 0.0
         elif device.deviceTypeId == "unifiAP":
             self.ap_devices[device.id] = self._bound_controller(device)
@@ -1510,6 +1524,7 @@ class Plugin(indigo.PluginBase):
     def deviceStopComm(self, device):
         self.logger.debug(f"deviceStopComm: {device.name}")
         if device.deviceTypeId == "unifiController":
+            self._event_stream_stop(device.id)   # v0.15.0, before the session it borrows
             cache = self.controllers.pop(device.id, None)
             if cache and cache.get("session"):
                 cache["session"].close()
@@ -3471,6 +3486,8 @@ class Plugin(indigo.PluginBase):
         "clientJoined": ("unifiController",),
         "firmwareUpdateWaiting": ("unifiAP", "unifiSwitch", "unifiGateway"),
     }
+    # v0.15.0: the triggers that come from the controller's live event stream.
+    EVENT_DEVICE_TYPES.update(event_hooks.STREAM_EVENT_DEVICE_TYPES)
     EVENT_ANY_WORDS = {"unifiAP": "access point", "unifiClient": "client",
                        "unifiController": "controller", "unifiSwitch": "device",
                        "unifiGateway": "device"}
