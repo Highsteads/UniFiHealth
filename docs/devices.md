@@ -48,7 +48,7 @@ One for your controller. The device list shows **Connected**, **Sign-in refused*
 
 ### Live events
 
-These four are filled in from the controller's live event stream, which [Live events](event-stream.md) explains. Built from the documents, not yet proven.
+These five are filled in from the controller's live event stream, which [Live events](event-stream.md) explains. Built from the documents, not yet proven.
 
 | Shown as | What it means |
 |---|---|
@@ -57,7 +57,7 @@ These four are filled in from the controller's live event stream, which [Live ev
 | **Last Controller Event** | The newest event in plain words, such as "Garage Switch restarted." |
 | **Controller Events Today** | How many events have arrived since midnight. |
 
-A fifth, **Last Controller Event (epoch)**, is the plugin's own note of how far it has read, so that an event is never handled twice.
+The fifth, **Last Controller Event (epoch)**, is the plugin's own note of how far it has read, so that an event is never handled twice.
 
 ### Connected devices
 

@@ -28,7 +28,7 @@ The stream uses the **Site** set on the controller device.
 |---|---|---|
 | **Event Stream State** | `eventStreamState` | **connecting** before the first connection, **connected**, **reconnecting** after a drop, **off** when the setting is unticked, or **not supported** when the controller refuses the stream. |
 | **Event Stream State Since** | `eventStreamSince` | When it changed to that, as a date and time. |
-| **Last Controller Event** | `lastEventText` | The newest event in plain words, such as "Garage Switch restarted." |
+| **Last Controller Event** | `lastEventText` | The newest event in plain words, such as "Garage Switch restarted." An administrator's sign-in is shown without the user name, and the plugin's own sign-ins are left out. |
 | **Controller Events Today** | `eventsToday` | How many events have arrived since midnight. |
 
 `lastEventText`, `eventsToday` and a fifth state the plugin uses for bookkeeping, `lastEventEpoch`, change often, so they are kept out of SQL Logger's history in the way [How it works](how-it-works.md) describes. `eventStreamState` is kept, so you can see when the stream dropped.
@@ -54,7 +54,7 @@ To use one, create a trigger, set its type to **UniFi Health**, and choose one o
 | **A Port Was Blocked to Stop a Network Loop (STP)** | A switch closed a port because it found a loop in the cabling. | Switches, gateways | Built from the documents, not yet proven |
 | **An Internet Port Failed Over or Came Back** | A gateway's internet port stopped working or started again. **Run when** can be **A port changes either way**, **A port stops working (failover)** or **A port works again (failback)**. An event that does not say which way the port went runs only a trigger set to either way. | Gateways | Built from the documents, not yet proven |
 | **A Client Roamed to Another Access Point** | A Wi-Fi device you follow moved from one access point to another. Tick **Band changes too** to run it as well when the device only changes band on the same access point. | UniFi WiFi Client devices | Built from the documents, not yet proven |
-| **The Gateway Raised a Threat Alert (IPS)** | The gateway's intrusion prevention raised an alert. | Controllers | Built from the documents, not yet proven |
+| **The Gateway Raised a Threat Alert (IPS)** | The gateway's intrusion prevention raised an alert. An attack or a scan can raise many alerts in a row, and each runs the trigger, so a Pushover or email sent from it wants a limit of its own. | Controllers | Built from the documents, not yet proven |
 | **An Administrator Signed In to the Controller** | Someone signed in to the controller. **Ignore this Mac** is ticked to start with, so the plugin's own sign-ins do not run it. One project that reads this stream says the controller does not send this event at all, so it may never run. | Controllers | Built from the documents, not yet proven |
 | **A Controller Update Is Available** | The controller says a new version of itself is ready. | Controllers | Built from the documents, not yet proven |
 

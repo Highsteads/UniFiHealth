@@ -336,7 +336,11 @@ def stream_params(session, site="default"):
         if isinstance(csrf, str) and csrf:
             headers["X-CSRF-Token"] = csrf
         auth = "cookie"
-    mark = hashlib.sha256("\n".join(f"{k}={v}" for k, v in sorted(headers.items()))
+    # The mark follows the credential only (the cookie or the API key), not
+    # the CSRF token, which the checks renew on their own: otherwise the
+    # hourly retry after three refusals would come round at every check.
+    who = {k: v for k, v in headers.items() if k in ("Cookie", "X-API-KEY")}
+    mark = hashlib.sha256("\n".join(f"{k}={v}" for k, v in sorted(who.items()))
                           .encode("utf-8", "replace")).hexdigest()[:16]
     return {"host": host, "port": port, "tls": True,
             "verify": bool(getattr(session, "verify", False)),
@@ -826,9 +830,9 @@ def event_text(event, names=None):
             text += f" (from {src})"
         return text + "."
     if kind == EV_ADMIN:
-        admin, ip = event.get("admin"), event.get("ip")
-        text = f"{admin} signed in to the controller" if isinstance(admin, str) and admin \
-            else "An administrator signed in to the controller"
+        # The admin's user name is left out: it is half of what a sign-in needs.
+        ip = event.get("ip")
+        text = "An administrator signed in to the controller"
         if isinstance(ip, str) and ip:
             text += f" from {ip}"
         return text + "."

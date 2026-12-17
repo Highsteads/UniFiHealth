@@ -105,11 +105,13 @@ class StreamRecord:
         # Events in the last second seen before a restart count as seen.
         floor_ms = (floor_seconds + 1) * 1000 - 1 if floor_seconds else 0
         self.listener = None
+        self.stopped = False         # set once deviceStopComm or shutdown drops it
         self.seen = es.SeenEvents(floor_ms)
         self.quiet = es.QuietLog()
         self.today = today
         self.count = max(0, _whole(count))
         self.last_text = last_text
+        self.text_event = None       # a client event whose words are not made yet
         self.last_epoch = floor_seconds
         self.written = {}
         self.last_text_write = 0.0
@@ -145,6 +147,8 @@ class EventStreamMixin:
         begins the first time there is a signed-in session to borrow."""
         records = self._reg("event_streams")
         old = records.pop(device.id, None)
+        if old is not None:
+            old.stopped = True
         if old is not None and old.listener is not None:
             old.listener.stop()
         states = getattr(device, "states", None) or {}
@@ -162,7 +166,10 @@ class EventStreamMixin:
         records[device.id] = record
 
     def _event_stream_stop(self, controller_id):
-        record = self._reg("event_streams").pop(controller_id, None)
+        record = self._reg("event_streams").get(controller_id)
+        if record is not None:
+            record.stopped = True
+        self._reg("event_streams").pop(controller_id, None)
         if record is not None and record.listener is not None:
             record.listener.stop()
             record.listener = None
@@ -170,6 +177,8 @@ class EventStreamMixin:
     def _event_stream_stop_all(self):
         """Plugin shutdown: tell every listener to stop, then wait for each."""
         records = self._reg("event_streams")
+        for record in list(records.values()):
+            record.stopped = True
         listeners = [r.listener for r in list(records.values()) if r.listener is not None]
         for listener in listeners:
             listener._stop.set()
@@ -231,6 +240,12 @@ class EventStreamMixin:
             record.listener = es.EventStream(name=str(controller_id))
         listener = record.listener
         listener.set_params(self._events_params(controller_id, cache, record))
+        # deviceStopComm may have dropped this record while the listener was
+        # being made or started: then nobody else would ever stop it.
+        if record.stopped or self._reg("event_streams").get(controller_id) is not record:
+            listener.stop()
+            record.listener = None
+            return
         self._events_refresh_watch(controller_id, cache, record)
         listener.set_watch(record.watch.keys())
         events, hints = listener.drain()
@@ -344,14 +359,15 @@ class EventStreamMixin:
             return
         if kind == es.K_KNOWN:
             return
-        text = es.event_text(event, self._events_names(controller_id, cache, event))
-        record.last_text = text
         client = es.event_client_mac(event)
         if kind in (es.K_CLIENT_ON, es.K_CLIENT_OFF):
             if client:
                 hints[client] = ("seen" if kind == es.K_CLIENT_ON else "gone",
                                  es.event_device_mac(event))
-            self.logger.debug(f"event stream: {text}")
+            # Joins and leaves come in floods: the names are looked up only
+            # when the text is written to the controller device.
+            record.text_event = event
+            self.logger.debug(f"event stream: {key} for {client or 'a client'}")
             return
         if kind in (es.EV_ROAMED, es.K_ROAM_RADIO):
             same_ap = kind == es.K_ROAM_RADIO
@@ -361,8 +377,23 @@ class EventStreamMixin:
             ids = self._indigo_ids_for(controller_id, client, registries=("client_devices",))
             self._fire_event(es.EV_ROAMED, source_id=ids,
                              match=lambda props: roam_filter_wants(props, same_ap))
-            self.logger.debug(f"event stream: {text}")
+            record.text_event = event
+            self.logger.debug(f"event stream: {key} for {client or 'a client'}")
             return
+        if kind == es.EV_ADMIN:
+            mine = self._events_from_this_mac(controller_id, event)
+            self._fire_event(kind, source_id=controller_id,
+                             match=lambda props: admin_filter_wants(props, mine))
+            if mine:
+                # The plugin's own sign-in: its address and the UniFi admin's
+                # name stay out of the controller device's states.
+                self.logger.debug("event stream: the plugin's own sign-in")
+                return
+            record.last_text, record.text_event = es.event_text(event, {}), None
+            self.logger.debug(f"event stream: {record.last_text}")
+            return
+        text = es.event_text(event, self._events_names(controller_id, cache, event))
+        record.last_text, record.text_event = text, None
         if kind in es.DEVICE_EVENTS:
             mac = es.event_device_mac(event)
             ids = self._indigo_ids_for(controller_id, mac) if mac else set()
@@ -372,12 +403,6 @@ class EventStreamMixin:
                 match = lambda props: wan_filter_wants(props, way)
             self._fire_event(kind, source_id=ids, match=match)
             self._events_info(record, (kind, mac), text, now, controller_id)
-            return
-        if kind == es.EV_ADMIN:
-            mine = self._events_from_this_mac(controller_id, event)
-            self._fire_event(kind, source_id=controller_id,
-                             match=lambda props: admin_filter_wants(props, mine))
-            self.logger.debug(f"event stream: {text}")
             return
         self._fire_event(kind, source_id=controller_id)
         self._events_info(record, (kind, ""), text, now, controller_id)
@@ -503,6 +528,16 @@ class EventStreamMixin:
             except (TypeError, ValueError, OverflowError, OSError):
                 want["eventStreamSince"] = ""
         if force or now - record.last_text_write >= TEXT_WRITE_GAP:
+            if record.text_event is not None:
+                event, record.text_event = record.text_event, None
+                try:
+                    cache = self.controllers.get(controller_id) or {}
+                    record.last_text = es.event_text(
+                        event, self._events_names(controller_id, cache, event))
+                except Exception as err:
+                    if self._is_stop(err):
+                        raise
+                    self._events_fault(controller_id, err)
             want["lastEventText"] = record.last_text
             want["eventsToday"] = record.count
             want["lastEventEpoch"] = record.last_epoch

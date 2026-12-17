@@ -61,7 +61,10 @@ POE_CHOICE_LABELS = {
     "pasv24": "Passive 24 V (always on: can damage a device that does not expect it)",
 }
 
-# The changes that restore rather than cut: never refused for path reasons.
+# The changes that can restore rather than cut. Turning a port on always
+# restores. Automatic PoE restores only a port whose PoE is off now: from
+# passive 24 V or passthrough it can cut the power to a device that does not
+# ask for it (see is_restoring).
 RESTORING = (("on", None), ("poe", "auto"))
 
 # poe_caps bits (see above).
@@ -210,8 +213,34 @@ def build_overrides(row, port_idx, op, mode=None):
 
 # -- the checks before a change ----------------------------------------------
 
-def is_restoring(op, mode=None):
-    return (op, mode if op == "poe" else None) in RESTORING
+def current_poe_modes(row, port_idx):
+    """Every reading of this port's PoE mode now, lower case: the stored
+    override (what the controller holds) and the port's own report (what the
+    switch is doing). Blank readings are left out."""
+    modes = []
+    entry = override_for(row, port_idx)
+    if isinstance(entry, dict) and str(entry.get("poe_mode") or "").strip():
+        modes.append(str(entry.get("poe_mode")).strip().lower())
+    port = poe_ports.find_port(row, port_idx)
+    if isinstance(port, dict) and str(port.get("poe_mode") or "").strip():
+        modes.append(str(port.get("poe_mode")).strip().lower())
+    return modes
+
+
+def is_restoring(op, mode=None, row=None, port_idx=None):
+    """True for a change that cannot cut anything off. Turning a port on is
+    always one. Automatic PoE is one only when every reading of the port's PoE
+    now is off, automatic (no change) or blank: a port on passive 24 V or
+    passthrough may feed a device that never asks for power, and automatic
+    would leave it dark. With no switch record the answer is False, so the
+    checks still run."""
+    if (op, mode if op == "poe" else None) not in RESTORING:
+        return False
+    if op != "poe":
+        return True
+    if not isinstance(row, dict) or poe_ports.find_port(row, port_idx) is None:
+        return False
+    return all(m in ("off", "auto") for m in current_poe_modes(row, port_idx))
 
 
 def _known_device_macs(devices_by_mac):
@@ -304,12 +333,12 @@ def change_refusal(row, port_idx, op, mode=None, devices_by_mac=None, clients_by
 
     Every change needs the switch listed and connected and the port present; a
     PoE change needs a port that can supply power and a mode it offers; off and
-    on are refused on a port with a MAC address list. Turning a port on and
-    automatic PoE restore, so nothing else stops them. Turning a port off,
-    PoE off and passive 24 V are also refused on any port of the router, the
-    switch's own uplink, a port with a UniFi device behind it, a port this
-    Mac or the controller reaches the network through, and while this Mac's
-    path is not known."""
+    on are refused on a port with a MAC address list, and no change is made to
+    any port of the router. Turning a port on, and automatic PoE on a port
+    whose PoE is off now, restore, so nothing else stops them. Any other change
+    is also refused on the switch's own uplink, a port with a UniFi device
+    behind it, a port this Mac or the controller reaches the network through,
+    and while this Mac's path is not known."""
     if not isinstance(row, dict) or not row:
         return "the controller does not list that switch any more"
     state = row.get("state")
@@ -336,11 +365,11 @@ def change_refusal(row, port_idx, op, mode=None, devices_by_mac=None, clients_by
                     f"in UniFi Network instead")
     else:
         return "that is not a change the plugin makes"
-    if is_restoring(op, mode):
-        return ""
     if device_control.is_router(row, controller_host):
-        return ("it is the router (or the controller) itself, and the plugin does not cut "
-                "any of its ports")
+        return ("it is the router (or the controller) itself, and the plugin does not "
+                "change any of its ports")
+    if is_restoring(op, mode, row, idx):
+        return ""
     if port.get("is_uplink") is True:
         return f"port {idx} is this device's own link to the rest of the network"
     behind = devices_behind(row, idx, devices_by_mac)

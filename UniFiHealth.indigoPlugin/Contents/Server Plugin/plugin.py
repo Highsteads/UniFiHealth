@@ -423,8 +423,9 @@ DEVICE_RESTART_WAIT_SECONDS = 600
 LED_WAIT_SECONDS = 60
 
 # 0.15.0: after Turn Port Off, PoE off or passive 24 V on a port, the same
-# port is not cut again for this long. Turning it on, or PoE back to
-# automatic, is never held up by it.
+# port is not cut again for this long. Turning it on, or PoE from off back
+# to automatic, is never held up by it (automatic from passive 24 V or
+# passthrough is a cut, see port_control.is_restoring).
 PORT_CHANGE_WAIT_SECONDS = 600
 
 PLUGIN_VERSION = "0.15.0"
@@ -4401,10 +4402,11 @@ class Plugin(event_hooks.EventStreamMixin, indigo.PluginBase):
     # One switch port's entry in the switch's port_overrides is changed and the
     # whole list sent back (port_control.build_overrides, after aiounifi, MIT),
     # never a port profile. Turning a port off, PoE off and passive 24 V can
-    # cut something off, so they keep the power-cycle refusals and more;
-    # turning a port on and PoE back to automatic restore, and are stopped only
-    # by Never change the network or a controller that is not answering. Built
-    # from the documents, not yet proven on a switch.
+    # cut something off, so they keep the power-cycle refusals and more, and
+    # so does automatic on a port now on passive 24 V or passthrough. Turning
+    # a port on, and PoE from off back to automatic, restore, and are stopped
+    # only by a port on the router, Never change the network or a controller
+    # that is not answering. Built from the documents, not yet proven.
 
     PORT_OPS = {
         "off": ("Turn Port Off", "turned off"),
@@ -4446,11 +4448,11 @@ class Plugin(event_hooks.EventStreamMixin, indigo.PluginBase):
 
     def _port_refusal(self, controller, cache, row, idx, op, mode=None):
         """port_control.change_refusal with what the plugin knows."""
-        if port_control.is_restoring(op, mode):
-            mine, own, host = set(), set(), ""
+        host = self._controller_host(controller)
+        if port_control.is_restoring(op, mode, row, idx):
+            mine, own = set(), set()
         else:
             mine, own = self._my_addresses(controller), self._my_macs()
-            host = self._controller_host(controller)
         return port_control.change_refusal(row, idx, op, mode, cache.get("devices_by_mac"),
                                            cache.get("clients_by_mac"), own, mine, host)
 
@@ -4501,7 +4503,7 @@ class Plugin(event_hooks.EventStreamMixin, indigo.PluginBase):
         if reason:
             self.logger.error(f"{title}: {what}, because {reason}.")
             return "refused here"
-        cutting = not port_control.is_restoring(op, mode)
+        cutting = not port_control.is_restoring(op, mode, row, idx)
         key = (mac.lower(), idx)
         waits = self._reg("port_change_at")
         now = self._now()

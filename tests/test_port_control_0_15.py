@@ -196,10 +196,57 @@ def test_port_enabled_reads_every_way_a_port_can_be_off():
 
 def test_restoring_changes_are_never_refused_for_path_reasons():
     for idx in (1, 2, 6, 7):            # uplink, a switch behind, this Mac's port, a camera
-        r = row(type="udm")              # even on the router
-        assert refuse(r, idx, "on", devs=devices(), clients=me_on(idx)) == ""
-    assert refuse(row(type="udm"), 6, "poe", "auto", clients={}) == ""
-    assert refuse(row(type="udm"), 6, "poe", "off") != ""
+        assert refuse(row(), idx, "on", devs=devices(), clients=me_on(idx)) == ""
+    assert refuse(row(), 6, "poe", "auto", clients={}) == ""        # already automatic
+    assert refuse(row(), 6, "poe", "off") == ""                      # a camera port, allowed
+
+
+def test_every_change_on_the_router_is_refused_turning_on_included():
+    for op, mode in (("on", None), ("poe", "auto"), ("off", None), ("poe", "off")):
+        why = refuse(row(type="udm"), 6, op, mode, clients=me_on(3))
+        assert why == ("it is the router (or the controller) itself, and the plugin does not "
+                       "change any of its ports")
+
+
+def behind_6(r):
+    """SYNTHETIC: a UniFi access point on port 6, in the downlink table."""
+    r["downlink_table"] = [{"mac": DOWNMAC, "port_idx": 6, "speed": 1000}]
+    r["lldp_table"] = []
+    port(r, 2)["last_connection"]["mac"] = "02:00:00:00:c0:99"
+    return r
+
+
+AP = {"mac": DOWNMAC, "name": "Hall AP", "type": "uap", "state": 1}   # SYNTHETIC
+
+
+def test_automatic_from_passive_or_passthrough_is_a_cut_and_is_refused():
+    r = behind_6(row())
+    port(r, 6).update(poe_mode="pasv24", poe_caps=7)               # SYNTHETIC, aiounifi caps
+    assert not PC.is_restoring("poe", "auto", r, 6)
+    assert "Hall AP (access point) behind it" in refuse(r, 6, "poe", "auto", devs=devices(AP))
+    port(r, 6)["poe_mode"] = "passthrough"
+    assert "Hall AP" in refuse(r, 6, "poe", "auto", devs=devices(AP))
+    # the stored override counts too, even before the switch has applied it
+    r = behind_6(row(port_overrides=[{"port_idx": 6, "poe_mode": "pasv24"}]))
+    port(r, 6)["poe_caps"] = 7
+    assert port(r, 6)["poe_mode"] == "auto"
+    assert "Hall AP" in refuse(r, 6, "poe", "auto", devs=devices(AP))
+    # no record of the port: the checks run
+    assert not PC.is_restoring("poe", "auto", None, 6)
+    assert not PC.is_restoring("poe", "auto", row(), 12)
+
+
+def test_automatic_from_off_is_never_refused_for_path_reasons():
+    r = behind_6(row())
+    for p in r["port_table"]:
+        if p["port_idx"] == 6:
+            p["poe_mode"] = "off"
+    assert PC.is_restoring("poe", "auto", r, 6)
+    assert refuse(r, 6, "poe", "auto", devs=devices(AP), clients=me_on(6)) == ""
+    assert refuse(r, 6, "poe", "auto", devs=devices(AP), clients={}) == ""
+    # port 7 as the house record shows it: off in the override and on the port
+    assert PC.current_poe_modes(row(), 7) == ["off", "off"]
+    assert refuse(row(), 7, "poe", "auto", clients=me_on(7)) == ""
 
 
 def test_a_switch_not_listed_or_not_connected_or_no_port_is_refused():
@@ -440,9 +487,10 @@ def test_a_failed_read_before_the_change_sends_nothing():
 
 # ===== the plugin side ======================================================
 
-def port_rig(monkeypatch, clients=None, never=False):
+def port_rig(monkeypatch, clients=None, never=False, switch=None):
     portdev = dev(31, "unifiPort", address=SWMAC, props={"portIdx": "6"}, name="Camera Port")
-    p = rig(monkeypatch, portdev, rows=[row(), dict(GWROW, mac=UPMAC, type="udm")],
+    p = rig(monkeypatch, portdev, rows=[switch or row(), dict(GWROW, mac=UPMAC, type="udm"),
+                                        *([AP] if switch is not None else [])],
             clients=list((clients if clients is not None else me_on(3)).values()))
     p._reg("port_devices")[31] = CTRL
     p._my_macs = lambda: {ME}
@@ -482,6 +530,43 @@ def test_off_waits_ten_minutes_but_on_and_poe_auto_do_not(monkeypatch):
     assert p._port_change(CTRL, SWMAC, 6, "poe", "auto") == "done"
     p.clock[0] += 601
     assert p._port_change(CTRL, SWMAC, 6, "off") == "done"
+
+
+def test_automatic_from_passive_is_refused_with_an_ap_behind_and_starts_the_wait(monkeypatch):
+    sw = behind_6(row())
+    port(sw, 6).update(poe_mode="pasv24", poe_caps=7)               # SYNTHETIC
+    p, portdev = port_rig(monkeypatch, switch=sw)
+    assert p._port_change(CTRL, SWMAC, 6, "poe", "auto") == "refused here"
+    assert "Hall AP (access point) behind it" in errors(p)[-1]
+    p.session.set_port_override.assert_not_called()
+    # with nothing behind it the change goes, and as a cut it starts the wait
+    sw = row()
+    port(sw, 6).update(poe_mode="pasv24", poe_caps=7)
+    p, portdev = port_rig(monkeypatch, switch=sw)
+    assert p._port_change(CTRL, SWMAC, 6, "poe", "auto") == "done"
+    assert p._port_change(CTRL, SWMAC, 6, "poe", "auto") == "waiting"
+    assert p._port_change(CTRL, SWMAC, 6, "off") == "waiting"
+
+
+def test_automatic_from_off_is_never_held_and_starts_no_wait(monkeypatch):
+    sw = behind_6(row())
+    port(sw, 6)["poe_mode"] = "off"
+    p, portdev = port_rig(monkeypatch, switch=sw, clients=me_on(6))
+    assert p._port_change(CTRL, SWMAC, 6, "poe", "auto") == "done"
+    assert p._port_change(CTRL, SWMAC, 6, "poe", "auto") == "done"
+    assert p.session.set_port_override.call_count == 2
+
+
+def test_turning_a_router_port_on_is_refused_in_words(monkeypatch):
+    p, portdev = port_rig(monkeypatch, switch=row(ip="192.168.1.1"))   # the controller's address
+    assert p._port_change(CTRL, SWMAC, 6, "on") == "refused here"
+    assert "it is the router (or the controller) itself" in errors(p)[-1]
+    p, portdev = port_rig(monkeypatch, switch=row(type="udm"))
+    assert p._port_change(CTRL, SWMAC, 6, "on") == "refused here"
+    assert errors(p)[-1] == ("Turn Port On: port 6 on Garage Switch was not turned on, because "
+                             "it is the router (or the controller) itself, and the plugin does "
+                             "not change any of its ports.")
+    p.session.set_port_override.assert_not_called()
 
 
 def test_a_lost_reply_is_a_may_have_warning_and_not_sent_again(monkeypatch):

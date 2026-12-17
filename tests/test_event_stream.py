@@ -326,6 +326,36 @@ def test_the_mark_follows_the_sign_in_and_holds_none_of_it():
     assert "FIXTURE" not in one["mark"] and len(one["mark"]) == 16
 
 
+def test_a_new_csrf_token_alone_leaves_the_mark_alone():
+    """The checks renew the CSRF token on their own; the hourly retry after
+    three refusals must wait for a new cookie or key, not a new token."""
+    one = _session()
+    two = _session()
+    two.session.headers["X-CSRF-Token"] = "A-RENEWED-TOKEN"
+    a, b = ES.stream_params(one), ES.stream_params(two)
+    assert a["headers"] != b["headers"]                  # the token is still sent
+    assert a["mark"] == b["mark"]
+    key_one = ES.stream_params(_session(key="KEY-ONE", auth_used="API key"))
+    key_two = ES.stream_params(_session(key="KEY-TWO", auth_used="API key"))
+    assert key_one["mark"] != key_two["mark"]
+
+
+def test_the_handshake_stops_when_asked_while_waiting_for_the_reply():
+    """The stop flag is looked at between the reads of the upgrade reply."""
+    clock = [0.0]
+    s = ES.EventStream(name="t", opener=None, clock=lambda: clock[0])
+    reads = []
+
+    class Silent(FakeTransport):
+        def recv(self, n):
+            reads.append(1)
+            clock[0] += 1.0
+            s._stop.set()                    # asked to stop while waiting
+            raise socket.timeout("timed out")
+    assert s._handshake(Silent(), params(), "/wss/s/default/events") is None
+    assert len(reads) == 1
+
+
 # ===== C: the listener =======================================================
 
 def test_it_connects_reads_recorded_events_and_answers_a_ping(running):
@@ -655,6 +685,8 @@ def test_a_silent_connection_is_pinged_and_then_given_up():
     class Quiet(FakeTransport):
         def recv(self, n):
             clock[0] += 5.0
+            if clock[0] > 600.0:            # a broken give-up fails here, not hangs
+                raise AssertionError("the silent connection was never given up")
             raise socket.timeout("timed out")
     t = Quiet()
     s = ES.EventStream(name="t", opener=None, clock=lambda: clock[0])
@@ -889,7 +921,7 @@ TEXTS = {
     "wired_connected": "Clive's iPhone joined the network.",
     "wireless_disconnected": "Clive's iPhone left the network.",
     "threat": "The gateway raised a threat alert: ET SCAN Potential SSH Scan (from 203.0.113.9).",
-    "admin_login": "clive signed in to the controller from 192.168.1.50.",
+    "admin_login": "An administrator signed in to the controller from 192.168.1.50.",
     "update_available": "A controller update is available: version 10.1.85.",
 }
 NAMES = {AP: "Hall AP", AP2: "Kitchen AP", SW: "Garage Switch", GW: "Router",
@@ -1454,6 +1486,65 @@ def test_starting_a_controller_starts_no_thread_and_stopping_it_stops_the_listen
     p.deviceStopComm(p.ctrl)                            # twice is harmless
 
 
+def test_a_listener_made_while_the_controller_stops_is_stopped_too(monkeypatch):
+    """deviceStopComm can drop the record between the tick reading it and the
+    listener being made; that listener must not be left running."""
+    p = rig(monkeypatch)
+    p.record.listener = None
+    made = []
+
+    def racing(name):
+        p._event_stream_stop(CTRL)            # deviceStopComm, at the worst moment
+        made.append(FakeListener())
+        return made[-1]
+    monkeypatch.setattr(EH.es, "EventStream", racing)
+    p._events_tick_one(CTRL)
+    assert len(made) == 1 and made[0].stopped >= 1
+    assert p.record.listener is None and CTRL not in p._reg("event_streams")
+
+
+def test_a_record_already_stopped_never_keeps_a_new_listener(monkeypatch):
+    p = rig(monkeypatch)
+    p.record.listener = None
+    p.record.stopped = True
+    made = []
+    monkeypatch.setattr(EH.es, "EventStream", lambda name: made.append(FakeListener()) or made[-1])
+    p._events_tick_one(CTRL)
+    assert made[0].stopped == 1 and p.record.listener is None
+
+
+def test_the_plugins_own_sign_in_never_reaches_the_controllers_states(monkeypatch):
+    p = rig(monkeypatch)
+    hear(p, "admin_login")                      # from 192.168.1.50, which is this Mac
+    assert p.record.last_text == ""
+    everything = repr([p.ctrl.batches, p.ctrl.states, p.logger.mock_calls])
+    assert "192.168.1.50" not in everything and "clive" not in everything
+    p._my_addresses = lambda c: {"192.168.1.99"}
+    p.record.listener.events.append(dict(_event("admin_login"), _id="another"))
+    p.clock[0] += 60
+    p._events_tick_one(CTRL)
+    assert p.record.last_text == "An administrator signed in to the controller from 192.168.1.50."
+    assert "clive" not in repr([p.ctrl.batches, p.ctrl.states, p.logger.mock_calls])
+
+
+def test_client_joins_and_leaves_look_names_up_only_when_the_text_is_written(monkeypatch):
+    p = rig(monkeypatch)
+    calls = []
+    real = p._events_names
+    p._events_names = lambda *a: calls.append(1) or real(*a)
+    for i in range(30):
+        name = "wireless_connected" if i % 2 else "wireless_disconnected"
+        p.record.listener.events.append(dict(_event(name), _id=f"c{i}"))
+    p._events_tick_one(CTRL)
+    assert len(calls) <= 1                       # at most the one text written
+    assert p.record.last_text in (TEXTS["wireless_connected"], TEXTS["wireless_disconnected"])
+    calls.clear()
+    for i in range(30):
+        p.record.listener.events.append(dict(_event("wireless_connected"), _id=f"d{i}"))
+    p._events_tick_one(CTRL)                     # within five seconds: nothing written
+    assert calls == []
+
+
 def test_starting_the_same_controller_again_stops_the_old_listener(monkeypatch):
     p = rig(monkeypatch)
     old = p.record.listener
@@ -1566,8 +1657,11 @@ def test_the_loop_still_checks_the_controller_and_looks_at_the_stream(monkeypatc
     p._poll_cycle = lambda: polls.append(1)
     p._events_tick = lambda: looks.append(1)
 
+    sleeps = []
+
     def sleep(seconds):
-        if len(looks) >= 8:
+        sleeps.append(seconds)
+        if len(looks) >= 8 or len(sleeps) > 200:     # a broken loop fails, not hangs
             raise Stop()
     p.sleep = sleep
     p.runConcurrentThread()
