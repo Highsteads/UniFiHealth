@@ -190,15 +190,38 @@ def test_the_internet_line_fires_once_per_change_never_at_start(monkeypatch):
 
 def test_one_bad_check_gives_no_lost_and_back_pair(monkeypatch):
     """Audit 16-12-2026 (F8): a change counts only once it has held for two
-    checks in a row, so a single flap, or one bad poll, fires nothing."""
+    checks in a row, so a single flap, or one bad poll, fires nothing.
+    0.15.0 (audit of 0.14.0): a check with no information in between does not
+    break the run, so error, unknown, error is the line lost (this test pinned
+    the opposite until then)."""
     p = rig(monkeypatch)
     p.controllers[CTRL]["session"].get_rogue_aps.return_value = []
-    for word in ("ok", "ok", "error", "ok", "ok", "error", "unknown", "error", "ok"):
+    for word in ("ok", "ok", "error", "ok", "ok", "error", "ok"):
         extras(p, word)
     assert fired(p, "wanLost") == 0 and fired(p, "wanRestored") == 0
+    for word in ("error", "unknown", "error"):
+        extras(p, word)
+    assert fired(p, "wanLost") == 1 and fired(p, "wanRestored") == 0
+    extras(p, "ok")
     extras(p, "error")
     extras(p, "error")
     assert fired(p, "wanLost") == 1 and fired(p, "wanRestored") == 0
+
+
+def test_a_check_with_no_information_keeps_the_pending_count():
+    """0.15.0: error, unknown, error fires Internet Line Lost on the second
+    error, and the same for warning and a blank word; ok, unknown, ok after a
+    loss is the line back."""
+    for gap in ("unknown", "warning", ""):
+        memory = {}
+        assert NE.wan_change(memory, "wan", "ok") is None
+        assert NE.wan_change(memory, "wan", "error") is None
+        assert NE.wan_change(memory, "wan", gap) is None
+        assert memory["wan:pending"] == ("down", 1)
+        assert NE.wan_change(memory, "wan", "error") == "lost"
+        assert NE.wan_change(memory, "wan", "ok") is None
+        assert NE.wan_change(memory, "wan", gap) is None
+        assert NE.wan_change(memory, "wan", "ok") == "restored"
 
 
 def test_the_line_memory_holds_a_pending_change_between_checks():

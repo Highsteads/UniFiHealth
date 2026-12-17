@@ -172,6 +172,8 @@ The device is on while the port has a link. When the switch is not connected, or
 | **Running Below Port Capability** | Ticked when a gigabit port has linked at 100 Mb/s or less. A tired cable or the device at the other end is the usual cause. |
 | **Full Duplex** and **Is the Switch's Uplink** | Whether it sends and receives at once, and whether it is the switch's link to the network. |
 | **Can Supply PoE**, **PoE Mode**, **Supplying PoE Now** and **PoE Power (W)** | The port's power, where it has any. |
+| **Port Turned On** | New in 0.15.0. Off when the controller shows the port switched off, by **Turn This Port Off** or in UniFi Network. *Built from the documents, not yet proven*: no port in this house is switched off, so how UniFi Network 11 shows one has not been seen. |
+| **PoE Mode (in words)** | New in 0.15.0. The PoE mode as a person says it: **automatic**, **off**, **passive 24 V**, **passthrough**, or **no PoE** on a port that has none. **PoE Mode** keeps the controller's own word (auto, off, pasv24), so existing triggers on it still work. *Field measured here*, on a US-8-60W. |
 | **Receive Rate (kB/s)** and **Transmit Rate (kB/s)** | Traffic now, in kilobytes a second. |
 | **Errors (receive + transmit)** and **Link Down Count** | Errors the switch counted, and how many times the link has gone down. |
 | **Clients on the Port** | The devices the controller says are on it, by name. |

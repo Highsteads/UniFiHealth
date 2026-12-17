@@ -5,9 +5,18 @@
 #              UniFiHealth plugin. Handles UniFi OS (UDM/UDR) and legacy
 #              controllers. Read endpoints for health/diagnostics; cmd/devmgr
 #              for AP restart / PoE power-cycle / locate.
-# Author:      CliveS & Claude Opus 4.8; Claude Opus 5.5 (1.2-1.4, 1.6, 1.8, 1.10); Claude Fable 5.2 (1.5); Claude Sonnet 5.5 (1.7)
-# Date:        16-12-2026
-# Version:     1.10
+# Author:      CliveS & Claude Opus 4.8; Claude Opus 5.5 (1.2-1.4, 1.6, 1.8, 1.10, 1.11); Claude Fable 5.2 (1.5); Claude Sonnet 5.5 (1.7)
+# Date:        17-12-2026
+# Version:     1.11
+#
+# v1.11 (17-12-2026, UniFi Health 0.15.0): set_port_override -- turn one
+#   switch port off or on, or set its PoE mode, by sending the switch's whole
+#   port_overrides list back with only that port's entry changed
+#   (port_control.build_overrides, after aiounifi, MIT). The list is read fresh
+#   from the switch's own row just before, the caller's check runs on that
+#   fresh row, and the change is read back. Sent through upd/device/<_id>, then
+#   rest/device/<_id> when the controller has no upd route, as the light is.
+#   Built from the documents, not yet proven on a real switch.
 #
 # v1.10 (16-12-2026, UniFi Health 0.14.0): site -- the session's UniFi site
 #   (the short name in the controller's own paths, "default" unless set), used
@@ -96,6 +105,8 @@ import time
 
 import requests
 import urllib3
+
+import port_control
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
@@ -1368,6 +1379,72 @@ class UniFiSession:
         """Disable (True) or enable (False) one device. Returns a WriteResult."""
         return self._set_device_setting(device_id, mac, "disabled", bool(disabled),
                                         self.describe_disabled, site)
+
+    # -- switch port off/on and PoE mode (v1.11) ------------------------------
+
+    def set_port_override(self, device_id, mac, port_idx, op, mode=None, site=None, check=None):
+        """Turn one port "off" or "on", or (op "poe") set its PoE mode, and
+        read it back. Returns a WriteResult whose message is plain words.
+
+        The switch's row is read fresh first; nothing is sent when that read
+        fails, the row is gone, or check(row) (the caller's refusals, run again
+        on the fresh row) gives a reason (code "refused-here"). The body is
+        {"port_overrides": <the whole list as read, with only this port's
+        entry changed>}: a list-valued key replaces the stored list, so other
+        ports' settings must go back exactly as read. A lost reply is
+        "unknown" and is never resent; the read-back still says what the
+        controller holds."""
+        if not device_id:
+            return WriteResult("not sent", "the controller gave no id for this switch, so "
+                                           "nothing was sent")
+        try:
+            row = self._ap_row(device_id, site, mac)
+        except (UniFiLoginRefused, UniFiSignInHeld):
+            raise
+        except Exception as err:
+            return WriteResult("not sent", f"the switch could not be read just before the change "
+                                           f"({err}), so nothing was sent")
+        if row is None:
+            return WriteResult("not sent", "the controller does not list this switch, so "
+                                           "nothing was sent")
+        if check is not None:
+            why = check(row)
+            if why:
+                return WriteResult("not sent", why, "refused-here")
+        overrides, why = port_control.build_overrides(row, port_idx, op, mode)
+        if overrides is None:
+            return WriteResult("not sent", why, "refused-here")
+        if port_control.already(row, port_idx, op, mode):
+            what = (f"PoE on port {port_idx} is already {port_control.poe_mode_words(mode)}"
+                    if op == "poe" else f"port {port_idx} is already {op}")
+            return WriteResult("unchanged", f"{what}, so nothing was sent")
+        body = {"port_overrides": overrides}
+        result = self._put_result(
+            lambda: f"{self.base}{self._prefix}/s/{self._site(site)}/upd/device/{device_id}", body)
+        if self._not_found(result):
+            result = self._put_result(
+                lambda: f"{self.base}{self._prefix}/s/{self._site(site)}/rest/device/{device_id}",
+                body)
+        outcome, message = write_outcome(result)
+        if outcome in ("refused", "not sent"):
+            return WriteResult(outcome, message, getattr(result, "code", ""))
+        lost = outcome == "unknown"
+        try:
+            after = self._ap_row(device_id, site, mac)
+        except UniFiLoginRefused as err:
+            return self._unread(lost, message, "the controller refused the sign-in", err)
+        except Exception as err:
+            return self._unread(lost, message, str(err))
+        stored, words = port_control.read_back(after, port_idx, op, mode)
+        if stored:
+            return WriteResult("done", words)
+        if lost:
+            return WriteResult("unknown", f"{message}, and the controller does not show the "
+                                          f"change yet ({words})")
+        if after is None:
+            return WriteResult("unconfirmed", "the controller took the change, but it no longer "
+                                              "lists the switch to check")
+        return WriteResult("not stored", words)
 
     def close(self):
         """Close for good: a sign-in under way cannot put a session back."""

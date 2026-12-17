@@ -328,6 +328,8 @@
             <State id="isUplink"><ValueType>Boolean</ValueType><TriggerLabel>Is the Switch's Uplink</TriggerLabel><ControlPageLabel>Is the Switch's Uplink</ControlPageLabel></State>
             <State id="poeCapable"><ValueType>Boolean</ValueType><TriggerLabel>Can Supply PoE</TriggerLabel><ControlPageLabel>Can Supply PoE</ControlPageLabel></State>
             <State id="poeMode"><ValueType>String</ValueType><TriggerLabel>PoE Mode</TriggerLabel><ControlPageLabel>PoE Mode</ControlPageLabel></State>
+            <State id="portEnabled"><ValueType>Boolean</ValueType><TriggerLabel>Port Turned On</TriggerLabel><ControlPageLabel>Port Turned On</ControlPageLabel></State>
+            <State id="poeModeText"><ValueType>String</ValueType><TriggerLabel>PoE Mode (in words)</TriggerLabel><ControlPageLabel>PoE Mode (in words)</ControlPageLabel></State>
             <State id="poeOn"><ValueType>Boolean</ValueType><TriggerLabel>Supplying PoE Now</TriggerLabel><ControlPageLabel>Supplying PoE Now</ControlPageLabel></State>
             <State id="poeWatts"><ValueType>Number</ValueType><TriggerLabel>PoE Power (W)</TriggerLabel><ControlPageLabel>PoE Power (W)</ControlPageLabel></State>
             <State id="rxKBs"><ValueType>Integer</ValueType><TriggerLabel>Receive Rate (kB/s)</TriggerLabel><ControlPageLabel>Receive Rate (kB/s)</ControlPageLabel></State>

@@ -8,8 +8,11 @@
 #              Every rule fires once on a change: a first reading (a start, a
 #              restart, a new device) only sets the starting point.
 # Author:      CliveS & Claude Opus 5.5
-# Date:        16-12-2026
-# Version:     1.0
+# Date:        17-12-2026
+# Version:     1.1
+#
+# v1.1 (17-12-2026, audit of 0.14.0): in wan_change a check with no
+#   information leaves the pending count alone instead of clearing it.
 
 # The controller's own words for the internet check (stat/health www, then
 # wan). "ok" is up; "error" (and a gateway port's "offline") is down. Anything
@@ -46,12 +49,13 @@ def wan_change(memory, key, word, hold=WAN_HOLD_CHECKS):
     the first reading with information only sets the starting point.
     Audit 16-12-2026: a new state counts only once it has held for `hold`
     checks in a row, so one bad poll or a flap of one check gives no
-    lost-and-back pair. A reading that says nothing either way (None)
-    breaks the run."""
+    lost-and-back pair. 0.15.0: a reading that says nothing either way
+    (None: "unknown", "warning", blank) leaves the run as it was, so error,
+    unknown, error counts as two errors in a row; only a reading of the
+    other state breaks it."""
     now = wan_state(word)
     pending_key = f"{key}:pending"
     if now is None:
-        memory.pop(pending_key, None)
         return None
     before = memory.get(key)
     if before is None:

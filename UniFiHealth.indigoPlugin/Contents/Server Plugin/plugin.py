@@ -339,6 +339,7 @@ import gateway as gateway_mod  # noqa: E402
 import network_events  # noqa: E402
 import record_dump  # noqa: E402
 import device_control  # noqa: E402
+import port_control  # noqa: E402
 
 # v0.11.0: Power Cycle PoE Port. The switch answers "ok" whether or not the
 # port drops (measured 27-08-2026), so a request is watched, never trusted.
@@ -399,6 +400,12 @@ UNPROVEN_WORDS = {
                       "Point are built from the controller's documented commands and other "
                       "plugins' code, and have not been proven on a real controller yet. If "
                       "they work, or do not, please say so on the plugin's GitHub page."),
+    # 0.15.0
+    "portcontrol": ("Turn Port Off and Turn Port On are built from Home Assistant's UniFi "
+                    "library and other plugins' code, and Set PoE Mode writes a field seen on "
+                    "a real US-8-60W, but none of these changes has been proven on a real "
+                    "switch yet. If they work, or do not, please say so on the plugin's GitHub "
+                    "page."),
     "site": ("A Site other than default is built from the documents and has not been "
              "proven on a controller with more than one site. If it works, or does not, "
              "please say so on the plugin's GitHub page."),
@@ -408,6 +415,11 @@ UNPROVEN_WORDS = {
 # request the same device is refused, and after a light change.
 DEVICE_RESTART_WAIT_SECONDS = 600
 LED_WAIT_SECONDS = 60
+
+# 0.15.0: after Turn Port Off, PoE off or passive 24 V on a port, the same
+# port is not cut again for this long. Turning it on, or PoE back to
+# automatic, is never held up by it.
+PORT_CHANGE_WAIT_SECONDS = 600
 
 PLUGIN_VERSION = "0.14.1"
 FOLDER_NAME = "UniFi Health"
@@ -3972,6 +3984,20 @@ class Plugin(indigo.PluginBase):
                 out["showAlertText"] = next(iter(errors.values()))
                 return (False, valuesDict, out)
             return (True, valuesDict)
+        if typeId in ("turnSwitchPortOff", "turnSwitchPortOn", "setSwitchPortPoeMode",
+                      "setPoeModeThisPort"):
+            errors = self._validate_port_change(valuesDict, typeId)
+            if typeId == "setPoeModeThisPort" and not errors:
+                words = self._device_action_refusal(typeId, devId)
+                if words:
+                    errors = {"poeMode": words}
+            if errors:
+                out = indigo.Dict()
+                for key, words in errors.items():
+                    out[key] = words
+                out["showAlertText"] = next(iter(errors.values()))
+                return (False, valuesDict, out)
+            return (True, valuesDict)
         if typeId in self.DEVICE_ACTION_TYPES:
             words = self._device_action_refusal(typeId, devId)
             if words:
@@ -3998,6 +4024,10 @@ class Plugin(indigo.PluginBase):
         "unblockClient": ("unifiClient", "a UniFi WiFi Client device"),
         "reconnectClient": ("unifiClient", "a UniFi WiFi Client device"),
         "powerCycleThisPort": ("unifiPort", "a UniFi Port device"),
+        # 0.15.0
+        "turnThisPortOff": ("unifiPort", "a UniFi Port device"),
+        "turnThisPortOn": ("unifiPort", "a UniFi Port device"),
+        "setPoeModeThisPort": ("unifiPort", "a UniFi Port device"),
         # v0.14.0
         "locateSwitch": ("unifiSwitch", "a UniFi Switch device"),
         "unlocateSwitch": ("unifiSwitch", "a UniFi Switch device"),
@@ -4343,6 +4373,243 @@ class Plugin(indigo.PluginBase):
         polled = cache.get("poll_started", cache.get("poll_epoch", read_from))
         return poe_ports.port_snapshot(row, idx, clients, polled,
                                        cache.get("poll_epoch", polled))
+
+    # -- Turn Port Off / On and Set PoE Mode (0.15.0) ---------------------------
+    #
+    # One switch port's entry in the switch's port_overrides is changed and the
+    # whole list sent back (port_control.build_overrides, after aiounifi, MIT),
+    # never a port profile. Turning a port off, PoE off and passive 24 V can
+    # cut something off, so they keep the power-cycle refusals and more;
+    # turning a port on and PoE back to automatic restore, and are stopped only
+    # by Never change the network or a controller that is not answering. Built
+    # from the documents, not yet proven on a switch.
+
+    PORT_OPS = {
+        "off": ("Turn Port Off", "turned off"),
+        "on":  ("Turn Port On", "turned on"),
+        "poe": ("Set PoE Mode", "set"),
+    }
+
+    def action_port_off_device(self, action, device):
+        controller_id = self._reg("port_devices").get(device.id) or 0
+        self._port_change(controller_id, str(device.address or ""),
+                          poe_ports._as_int(device.pluginProps.get("portIdx")), "off")
+
+    def action_port_on_device(self, action, device):
+        controller_id = self._reg("port_devices").get(device.id) or 0
+        self._port_change(controller_id, str(device.address or ""),
+                          poe_ports._as_int(device.pluginProps.get("portIdx")), "on")
+
+    def action_set_poe_mode_device(self, action, device):
+        props = getattr(action, "props", None) or {}
+        controller_id = self._reg("port_devices").get(device.id) or 0
+        self._port_change(controller_id, str(device.address or ""),
+                          poe_ports._as_int(device.pluginProps.get("portIdx")), "poe",
+                          str(props.get("poeMode") or "").strip().lower())
+
+    def _port_action_from_props(self, action, op):
+        props = getattr(action, "props", None) or {}
+        mode = str(props.get("poeMode") or "").strip().lower() if op == "poe" else None
+        self._port_change(self._dialog_controller_id(props), str(props.get("portDevice") or ""),
+                          poe_ports._as_int(props.get("portIdx")), op, mode)
+
+    def action_port_off(self, action, device=None):
+        self._port_action_from_props(action, "off")
+
+    def action_port_on(self, action, device=None):
+        self._port_action_from_props(action, "on")
+
+    def action_set_poe_mode(self, action, device=None):
+        self._port_action_from_props(action, "poe")
+
+    def _port_refusal(self, controller, cache, row, idx, op, mode=None):
+        """port_control.change_refusal with what the plugin knows."""
+        if port_control.is_restoring(op, mode):
+            mine, own, host = set(), set(), ""
+        else:
+            mine, own = self._my_addresses(controller), self._my_macs()
+            host = self._controller_host(controller)
+        return port_control.change_refusal(row, idx, op, mode, cache.get("devices_by_mac"),
+                                           cache.get("clients_by_mac"), own, mine, host)
+
+    def _port_change(self, controller_id, mac, idx, op, mode=None):
+        """The checks, the write and the words behind the three port actions.
+        Returns the outcome word (for tests)."""
+        title, done_word = self.PORT_OPS.get(op, (op, op))
+        cache = self.controllers.get(controller_id)
+        if cache is None:
+            self.logger.error(f"{title}: no UniFi controller is chosen, so nothing was sent.")
+            return "not sent"
+        try:
+            controller = indigo.devices[controller_id]
+        except Exception:
+            self.logger.error(f"{title}: the UniFi controller device is missing, so nothing "
+                              f"was sent.")
+            return "not sent"
+        refused = self._refused_words(controller, cache)
+        if refused:
+            self.logger.error(f"{title}: nothing was sent, because {refused}.")
+            return "not sent"
+        session = cache.get("session")
+        if not cache.get("poll_ok") or session is None:
+            self.logger.error(f"{title}: nothing was sent, because {controller.name} is not "
+                              f"answering at the moment.")
+            return "not sent"
+        if self._never_change():
+            self.logger.error(f"{title}: nothing was sent, because {UniFiReadOnly()}.")
+            return "not sent"
+        mac = str(mac or "").strip()
+        if mac.lower() in ("", POE_NO_DEVICE.lower()):
+            self.logger.error(f"{title}: no switch is chosen, so nothing was sent.")
+            return "not sent"
+        devices = cache.get("devices_by_mac") or {}
+        row = devices.get(mac) or devices.get(mac.lower())
+        where = poe_ports.device_label(row, mac).rsplit(" (", 1)[0] if row else mac
+        if idx is None:
+            self.logger.error(f"{title}: no port is chosen on {where}, so nothing was sent.")
+            return "not sent"
+        if op == "poe" and mode not in port_control.POE_CHOICE_LABELS:
+            self.logger.error(f"{title}: the action does not say which PoE mode to set on port "
+                              f"{idx} of {where}, so nothing was sent.")
+            return "not sent"
+        what = (f"PoE on port {idx} of {where} was not set to "
+                f"{port_control.poe_mode_words(mode)}" if op == "poe"
+                else f"port {idx} on {where} was not {done_word}")
+        reason = self._port_refusal(controller, cache, row, idx, op, mode)
+        if reason:
+            self.logger.error(f"{title}: {what}, because {reason}.")
+            return "refused here"
+        cutting = not port_control.is_restoring(op, mode)
+        key = (mac.lower(), idx)
+        waits = self._reg("port_change_at")
+        now = self._now()
+        if cutting and key in waits and now - waits[key] < PORT_CHANGE_WAIT_SECONDS:
+            left = PORT_CHANGE_WAIT_SECONDS - (now - waits[key])
+            self.logger.warning(f"{title}: port {idx} on {where} was cut less than "
+                                f"{minutes_text(PORT_CHANGE_WAIT_SECONDS)} ago, so it was not "
+                                f"asked again. Try again in {minutes_text(max(60, left))}.")
+            return "waiting"
+        self._note_unproven("portcontrol")
+        on_it = poe_ports.join_words(poe_ports.fed_names(
+            list((cache.get("clients_by_mac") or {}).values()), devices, mac.lower(), idx))
+
+        def check(fresh):
+            # The refusals again on the switch as it is now, read just before
+            # the change, as Power Cycle PoE Port does.
+            return self._port_refusal(controller, cache, fresh, idx, op, mode)
+
+        try:
+            result = session.set_port_override((row or {}).get("_id"), mac.lower(), idx, op,
+                                               mode, check=check)
+        except UniFiLoginRefused as err:
+            self._login_refused(controller, cache, err)
+            self.logger.error(f"{title}: nothing was sent for port {idx} on {where}, because "
+                              f"the controller refused the sign-in.")
+            return "not sent"
+        except UniFiSignInHeld as err:
+            self.logger.error(f"{title}: nothing was sent for port {idx} on {where}, because "
+                              f"{err}.")
+            return "not sent"
+        except Exception as err:
+            result = None
+            outcome, msg = ("unknown", f"the controller did not answer ({err}), so it may have "
+                                       f"taken the change")
+        if result is not None:
+            outcome, msg = write_outcome(result)
+        if getattr(result, "code", "") == "refused-here":
+            self.logger.error(f"{title}: {what}, because {msg}.")
+            return "refused here"
+        if cutting and outcome not in ("not sent", "unchanged"):
+            waits[key] = self._now()
+        asked = (f"PoE on port {idx} of {where} to be set to "
+                 f"{port_control.poe_mode_words(mode)}" if op == "poe"
+                 else f"port {idx} on {where} to be {done_word}")
+        feeds = f" The port feeds {on_it}." if on_it and cutting else ""
+        if outcome == "done":
+            self.logger.info(f"{title}: asked for {asked}, and {msg}.{feeds}")
+            self.next_update = 0.0
+        elif outcome == "unchanged":
+            self.logger.info(f"{title}: {msg[:1].upper()}{msg[1:]}.")
+        elif outcome in ("unknown", "unconfirmed"):
+            self.logger.warning(f"{title}: asked for {asked}, but {msg}, so the controller may "
+                                f"have taken it. It was not sent again; the next check shows "
+                                f"what happened.{feeds}")
+            self.next_update = 0.0
+        elif outcome == "not sent":
+            self.logger.error(f"{title}: nothing reached the controller for port {idx} on "
+                              f"{where}, so nothing changed ({msg}).")
+        elif outcome == "not stored":
+            self.logger.error(f"{title}: asked for {asked}, but {msg}, so the change did not "
+                              f"stick.")
+        else:
+            code = getattr(result, "code", "")
+            why = poe_ports.refusal_words(code) if code else msg
+            self.logger.error(f"{title}: {what}, because {why}.")
+        return outcome
+
+    def get_port_control_device_list(self, filter="", valuesDict=None, typeId="", targetId=0):
+        """Every switch, gateway or access point with ports, from the
+        controller's last answer."""
+        cache = self.controllers.get(self._dialog_controller_id(valuesDict)) or {}
+        items = [(mac, poe_ports.device_label(row, mac))
+                 for mac, row in (cache.get("devices_by_mac") or {}).items()
+                 if mac and switch_ports.has_ports(row)]
+        items.sort(key=lambda t: t[1].lower())
+        return items or [(POE_NO_DEVICE, "- no switch reported yet -")]
+
+    def get_port_control_port_list(self, filter="", valuesDict=None, typeId="", targetId=0):
+        """Every port on the chosen switch, with what is on it."""
+        cache = self.controllers.get(self._dialog_controller_id(valuesDict)) or {}
+        mac = str((valuesDict or {}).get("portDevice") or "")
+        row = (cache.get("devices_by_mac") or {}).get(mac)
+        if not row:
+            return [(POE_NO_PORT, "- choose a switch first -")]
+        clients = list((cache.get("clients_by_mac") or {}).values())
+        return poe_ports.port_menu(row, clients, cache.get("devices_by_mac"))
+
+    def _poe_mode_port(self, valuesDict, typeId, targetId):
+        """The port_table row Set PoE Mode is about, or None."""
+        values = valuesDict or {}
+        if typeId == "setPoeModeThisPort":
+            try:
+                device = indigo.devices[int(targetId)]
+            except Exception:
+                return None
+            cache = self.controllers.get(self._reg("port_devices").get(device.id)) or {}
+            mac, idx = str(device.address or ""), device.pluginProps.get("portIdx")
+        else:
+            cache = self.controllers.get(self._dialog_controller_id(values)) or {}
+            mac, idx = str(values.get("portDevice") or ""), values.get("portIdx")
+        devices = cache.get("devices_by_mac") or {}
+        row = devices.get(mac) or devices.get(mac.lower())
+        return poe_ports.find_port(row, idx)
+
+    def get_poe_mode_choices(self, filter="", valuesDict=None, typeId="", targetId=0):
+        """The PoE modes the port offers (port_poe and poe_caps); off and
+        automatic while the port is not known yet. The action checks again when
+        it runs."""
+        port = self._poe_mode_port(valuesDict, typeId, targetId)
+        if port is None:
+            return [(m, port_control.POE_CHOICE_LABELS[m]) for m in ("off", "auto")]
+        return port_control.poe_options(port) or [(POE_NO_PORT, "- this port has no PoE -")]
+
+    def _validate_port_change(self, valuesDict, typeId):
+        """Field errors for the three port dialogs, {} when fine."""
+        errors = {}
+        if typeId in ("turnSwitchPortOff", "turnSwitchPortOn", "setSwitchPortPoeMode"):
+            if not self._dialog_controller_id(valuesDict):
+                errors["unifi_controller"] = "Choose the UniFi controller."
+                return errors
+            if str(valuesDict.get("portDevice") or "") in ("", POE_NO_DEVICE):
+                errors["portDevice"] = "Choose the switch."
+                return errors
+            if poe_ports._as_int(valuesDict.get("portIdx")) is None:
+                errors["portIdx"] = "Choose the port."
+                return errors
+        if typeId in ("setSwitchPortPoeMode", "setPoeModeThisPort"):
+            if str(valuesDict.get("poeMode") or "") not in port_control.POE_CHOICE_LABELS:
+                errors["poeMode"] = "Choose the PoE mode."
+        return errors
 
     def _check_poe_cycles(self):
         """After each poll: say whether each watched port lost power and came
