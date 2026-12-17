@@ -16,6 +16,7 @@ These are under **Plugins → UniFi Health**.
 | **Run WiFi Config Audit (log report)** | Writes the results of the settings check to the Event Log — one line per access point, either **OK** or the problems found, and any 2.4 GHz channel shared by more than two of your access points. [How it works](how-it-works.md) lists what it checks. It uses the results of the last check, so it takes no time. |
 | **Preview Minimum RSSI...** | Shows which devices would be cut off if you set a minimum signal level. It changes nothing. See below. |
 | **Apply Minimum RSSI...** | Asks the controller to set a minimum signal level on every access point of the controller you choose. See below. |
+| **Show Event Stream Status** | Writes to the Event Log, for each controller, whether the live event stream is connected and since when, how many events were handled today, how many messages of each kind the controller has sent, and the event names the plugin does not know yet. It is what to send when reporting how the stream behaves on your controller. See [Live events](event-stream.md). |
 | **Test Connection** | Writes the plugin's version and details of your Mac and Indigo to the Event Log, then asks each controller for its devices and says whether that worked, with how many access points and connected devices it found. |
 | **Show Plugin Info** | Writes the plugin's version and details of your Mac and Indigo to the Event Log, which is useful to include if you ask for help on the Indigo forum. |
 

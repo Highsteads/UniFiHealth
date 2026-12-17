@@ -142,6 +142,266 @@
         </ConfigUI>
     </Event>
 
+    <!-- v0.15.0 - the controller's live event stream. Each runs once for each
+         event the controller reports, and never twice for the same event,
+         however often the controller sends it again. All are built from the
+         documents and other projects' code, and none is proven here yet. -->
+    <Event id="evDeviceRestarted">
+        <Name>Live Event: A UniFi Device Restarted</Name>
+        <ConfigUI>
+            <Field id="eventDevice" type="menu" defaultValue="0">
+                <Label>Device:</Label>
+                <List class="self" method="get_event_device_choices" dynamicReload="true"/>
+            </Field>
+            <Field id="streamNote" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Runs once each time the controller reports it on its live event stream. Built from the documents, not yet proven on a real controller.</Label>
+            </Field>
+        </ConfigUI>
+    </Event>
+
+    <Event id="evDeviceDisconnected">
+        <Name>Live Event: A UniFi Device Lost Contact With the Controller</Name>
+        <ConfigUI>
+            <Field id="eventDevice" type="menu" defaultValue="0">
+                <Label>Device:</Label>
+                <List class="self" method="get_event_device_choices" dynamicReload="true"/>
+            </Field>
+            <Field id="streamNote" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Runs once each time the controller reports it on its live event stream. Built from the documents, not yet proven on a real controller.</Label>
+            </Field>
+        </ConfigUI>
+    </Event>
+
+    <Event id="evDeviceReconnected">
+        <Name>Live Event: A UniFi Device Connected to the Controller Again</Name>
+        <ConfigUI>
+            <Field id="eventDevice" type="menu" defaultValue="0">
+                <Label>Device:</Label>
+                <List class="self" method="get_event_device_choices" dynamicReload="true"/>
+            </Field>
+            <Field id="streamNote" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Runs once each time the controller reports it on its live event stream. Built from the documents, not yet proven on a real controller.</Label>
+            </Field>
+        </ConfigUI>
+    </Event>
+
+    <Event id="evDeviceUpgraded">
+        <Name>Live Event: A UniFi Device's Firmware Was Updated</Name>
+        <ConfigUI>
+            <Field id="eventDevice" type="menu" defaultValue="0">
+                <Label>Device:</Label>
+                <List class="self" method="get_event_device_choices" dynamicReload="true"/>
+            </Field>
+            <Field id="streamNote" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Runs once each time the controller reports it on its live event stream. Built from the documents, not yet proven on a real controller.</Label>
+            </Field>
+        </ConfigUI>
+    </Event>
+
+    <Event id="evDeviceUpgradeFailed">
+        <Name>Live Event: A Firmware Update Failed</Name>
+        <ConfigUI>
+            <Field id="eventDevice" type="menu" defaultValue="0">
+                <Label>Device:</Label>
+                <List class="self" method="get_event_device_choices" dynamicReload="true"/>
+            </Field>
+            <Field id="streamNote" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Runs once each time the controller reports it on its live event stream. Built from the documents, not yet proven on a real controller.</Label>
+            </Field>
+        </ConfigUI>
+    </Event>
+
+    <Event id="evDeviceAdopted">
+        <Name>Live Event: A UniFi Device Was Adopted</Name>
+        <ConfigUI>
+            <Field id="eventDevice" type="menu" defaultValue="0">
+                <Label>Device:</Label>
+                <List class="self" method="get_event_device_choices" dynamicReload="true"/>
+            </Field>
+            <Field id="streamNote" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Runs once each time the controller reports it on its live event stream. Built from the documents, not yet proven on a real controller.</Label>
+            </Field>
+        </ConfigUI>
+    </Event>
+
+    <Event id="evOverheat">
+        <Name>Live Event: A Switch Is Overheating</Name>
+        <ConfigUI>
+            <Field id="eventDevice" type="menu" defaultValue="0">
+                <Label>Device:</Label>
+                <List class="self" method="get_event_device_choices" dynamicReload="true"/>
+            </Field>
+            <Field id="streamNote" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Runs once each time the controller reports it on its live event stream. Built from the documents, not yet proven on a real controller.</Label>
+            </Field>
+        </ConfigUI>
+    </Event>
+
+    <Event id="evPoeProblem">
+        <Name>Live Event: A PoE Overload or a PoE Port Lost Power</Name>
+        <ConfigUI>
+            <Field id="eventDevice" type="menu" defaultValue="0">
+                <Label>Device:</Label>
+                <List class="self" method="get_event_device_choices" dynamicReload="true"/>
+            </Field>
+            <Field id="streamNote" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Runs once each time the controller reports it on its live event stream. Built from the documents, not yet proven on a real controller.</Label>
+            </Field>
+        </ConfigUI>
+    </Event>
+
+    <Event id="evRogueAp">
+        <Name>Live Event: A Rogue Access Point Was Detected</Name>
+        <ConfigUI>
+            <Field id="eventDevice" type="menu" defaultValue="0">
+                <Label>Access point:</Label>
+                <List class="self" method="get_event_device_choices" dynamicReload="true"/>
+            </Field>
+            <Field id="streamNote" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Runs once each time the controller reports it on its live event stream. Built from the documents, not yet proven on a real controller.</Label>
+            </Field>
+        </ConfigUI>
+    </Event>
+
+    <Event id="evRogueDhcp">
+        <Name>Live Event: A Rogue DHCP Server Was Detected</Name>
+        <ConfigUI>
+            <Field id="eventDevice" type="menu" defaultValue="0">
+                <Label>Device:</Label>
+                <List class="self" method="get_event_device_choices" dynamicReload="true"/>
+            </Field>
+            <Field id="streamNote" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Runs once each time the controller reports it on its live event stream. Built from the documents, not yet proven on a real controller.</Label>
+            </Field>
+        </ConfigUI>
+    </Event>
+
+    <Event id="evRadar">
+        <Name>Live Event: Radar Was Detected (DFS channel change)</Name>
+        <ConfigUI>
+            <Field id="eventDevice" type="menu" defaultValue="0">
+                <Label>Access point:</Label>
+                <List class="self" method="get_event_device_choices" dynamicReload="true"/>
+            </Field>
+            <Field id="streamNote" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Runs once each time the controller reports it on its live event stream. Built from the documents, not yet proven on a real controller.</Label>
+            </Field>
+        </ConfigUI>
+    </Event>
+
+    <Event id="evInterference">
+        <Name>Live Event: Possible Interference Was Reported</Name>
+        <ConfigUI>
+            <Field id="eventDevice" type="menu" defaultValue="0">
+                <Label>Access point:</Label>
+                <List class="self" method="get_event_device_choices" dynamicReload="true"/>
+            </Field>
+            <Field id="streamNote" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Runs once each time the controller reports it on its live event stream. Built from the documents, not yet proven on a real controller.</Label>
+            </Field>
+        </ConfigUI>
+    </Event>
+
+    <Event id="evStpBlocking">
+        <Name>Live Event: A Port Was Blocked to Stop a Network Loop (STP)</Name>
+        <ConfigUI>
+            <Field id="eventDevice" type="menu" defaultValue="0">
+                <Label>Device:</Label>
+                <List class="self" method="get_event_device_choices" dynamicReload="true"/>
+            </Field>
+            <Field id="streamNote" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Runs once each time the controller reports it on its live event stream. Built from the documents, not yet proven on a real controller.</Label>
+            </Field>
+        </ConfigUI>
+    </Event>
+
+    <Event id="evWanTransition">
+        <Name>Live Event: An Internet Port Failed Over or Came Back</Name>
+        <ConfigUI>
+            <Field id="eventDevice" type="menu" defaultValue="0">
+                <Label>Gateway:</Label>
+                <List class="self" method="get_event_device_choices" dynamicReload="true"/>
+            </Field>
+            <Field id="direction" type="menu" defaultValue="any">
+                <Label>Run when:</Label>
+                <List>
+                    <Option value="any">A port changes either way</Option>
+                    <Option value="down">A port stops working (failover)</Option>
+                    <Option value="up">A port works again (failback)</Option>
+                </List>
+            </Field>
+            <Field id="directionNote" type="label" fontSize="small" fontColor="darkgray" alignWithControl="true">
+                <Label>An event that does not say which way the port went runs only a trigger set to either way.</Label>
+            </Field>
+            <Field id="streamNote" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Runs once each time the controller reports it on its live event stream. Built from the documents, not yet proven on a real controller.</Label>
+            </Field>
+        </ConfigUI>
+    </Event>
+
+    <Event id="evClientRoamed">
+        <Name>Live Event: A Client Roamed to Another Access Point</Name>
+        <ConfigUI>
+            <Field id="eventDevice" type="menu" defaultValue="0">
+                <Label>Client:</Label>
+                <List class="self" method="get_event_device_choices" dynamicReload="true"/>
+            </Field>
+            <Field id="includeRadio" type="checkbox" defaultValue="false">
+                <Label>Band changes too:</Label>
+                <Description>Also run when it only changes band on the same access point</Description>
+            </Field>
+            <Field id="streamNote" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Runs once each time the controller reports it on its live event stream. Built from the documents, not yet proven on a real controller.</Label>
+            </Field>
+        </ConfigUI>
+    </Event>
+
+    <Event id="evThreat">
+        <Name>Live Event: The Gateway Raised a Threat Alert (IPS)</Name>
+        <ConfigUI>
+            <Field id="eventDevice" type="menu" defaultValue="0">
+                <Label>Controller:</Label>
+                <List class="self" method="get_event_device_choices" dynamicReload="true"/>
+            </Field>
+            <Field id="streamNote" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Runs once each time the controller reports it on its live event stream. Built from the documents, not yet proven on a real controller.</Label>
+            </Field>
+        </ConfigUI>
+    </Event>
+
+    <Event id="evAdminSignedIn">
+        <Name>Live Event: An Administrator Signed In to the Controller</Name>
+        <ConfigUI>
+            <Field id="eventDevice" type="menu" defaultValue="0">
+                <Label>Controller:</Label>
+                <List class="self" method="get_event_device_choices" dynamicReload="true"/>
+            </Field>
+            <Field id="ignoreThisMac" type="checkbox" defaultValue="true">
+                <Label>Ignore this Mac:</Label>
+                <Description>Skip sign-ins from this Mac, which are the plugin's own</Description>
+            </Field>
+            <Field id="adminNote" type="label" fontSize="small" fontColor="darkgray">
+                <Label>One of the projects this is built from says some controllers do not report sign-ins on the stream at all.</Label>
+            </Field>
+            <Field id="streamNote" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Runs once each time the controller reports it on its live event stream. Built from the documents, not yet proven on a real controller.</Label>
+            </Field>
+        </ConfigUI>
+    </Event>
+
+    <Event id="evUpdateAvailable">
+        <Name>Live Event: A Controller Update Is Available</Name>
+        <ConfigUI>
+            <Field id="eventDevice" type="menu" defaultValue="0">
+                <Label>Controller:</Label>
+                <List class="self" method="get_event_device_choices" dynamicReload="true"/>
+            </Field>
+            <Field id="streamNote" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Runs once each time the controller reports it on its live event stream. Built from the documents, not yet proven on a real controller.</Label>
+            </Field>
+        </ConfigUI>
+    </Event>
+
     <Event id="clientJoined">
         <Name>A Client Joined the Network</Name>
         <ConfigUI>

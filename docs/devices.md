@@ -46,6 +46,19 @@ One for your controller. The device list shows **Connected**, **Sign-in refused*
 | **Speedtest Age (hours)** | How long ago that speed test ran. It shows -1 if there has never been one. |
 | **Gateway CPU %** and **Gateway Memory %** | How hard your UniFi gateway, the box that joins your home to the internet, is working. |
 
+### Live events
+
+These four are filled in from the controller's live event stream, which [Live events](event-stream.md) explains. Built from the documents, not yet proven.
+
+| Shown as | What it means |
+|---|---|
+| **Event Stream State** | **connecting** before the first connection, **connected**, **reconnecting** after a drop, **off** when **Listen for controller events** is unticked, or **not supported** when the controller refuses the stream. |
+| **Event Stream State Since** | When it changed to that. |
+| **Last Controller Event** | The newest event in plain words, such as "Garage Switch restarted." |
+| **Controller Events Today** | How many events have arrived since midnight. |
+
+A fifth, **Last Controller Event (epoch)**, is the plugin's own note of how far it has read, so that an event is never handled twice.
+
 ### Connected devices
 
 | Shown as | What it means |

@@ -129,13 +129,16 @@ def test_the_json_states_are_kept_out_of_sql_logger_once():
     p.deviceStartComm(dev)
     p.deviceStartComm(dev)
     assert dev.sharedProps["sqlLoggerIgnoreStates"] == \
-        "speedtestUp, wifiGenJson, worstClientsJson, rfJson"
+        ("speedtestUp, wifiGenJson, worstClientsJson, rfJson, "
+         "lastEventText, eventsToday, lastEventEpoch")     # v0.15.0: the event stream's
     assert dev.shared_writes == 1
 
 
 def test_ignore_everything_is_never_narrowed():
     assert MOD.merge_sql_logger_ignore("*") is None
-    assert MOD.merge_sql_logger_ignore("RFJSON, wifigenjson, WorstClientsJson") is None
+    # v0.15.0: the list gained the event stream's three states.
+    assert MOD.merge_sql_logger_ignore("RFJSON, wifigenjson, WorstClientsJson, "
+                                       "LASTEVENTTEXT, eventstoday, lastEventEpoch") is None
 
 
 # ── v0.7.4: access points and presence devices ─────────────────────────────

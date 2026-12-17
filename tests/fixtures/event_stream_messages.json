@@ -1,0 +1,796 @@
+{
+ "_about": "Controller event stream messages for tests/test_event_stream.py. 'recorded' are real messages another project captured. 'documented' are built by hand from named documents, and a test that passes on one proves the plugin against that document, not against a controller. No address here is from a real network.",
+ "macs": {
+  "client": "00:00:00:00:00:01",
+  "ap": "80:2a:a8:00:01:02",
+  "ap2": "80:2a:a8:00:01:03",
+  "switch": "fc:ec:da:11:22:33",
+  "gateway": "78:8a:20:33:44:55"
+ },
+ "recorded": {
+  "wireless_connected": {
+   "_source": "Recorded message, copied from Kane610/aiounifi (MIT) tests/fixtures.py at commit 204583b, with the values its fixture names stand for written out. EVENT_WIRELESS_CLIENT_CONNECTED.",
+   "message": {
+    "meta": {
+     "rc": "ok",
+     "message": "events"
+    },
+    "data": [
+     {
+      "_id": "5ea331fa30c49e00f90ddc1a",
+      "ap": "80:2a:a8:00:01:02",
+      "channel": 44,
+      "datetime": "2020-04-24T18:37:36Z",
+      "hostname": "client",
+      "key": "EVT_WU_Connected",
+      "msg": "User[00:00:00:00:00:01] has connected to AP[80:2a:a8:00:01:02] with SSID \"SSID\" on \"channel 44(na)\"",
+      "radio": "na",
+      "site_id": "5a32aa4ee4b0412345678910",
+      "ssid": "SSID",
+      "subsystem": "wlan",
+      "time": 1587753456179,
+      "user": "00:00:00:00:00:01"
+     }
+    ]
+   }
+  },
+  "wireless_disconnected": {
+   "_source": "Recorded message, copied from Kane610/aiounifi (MIT) tests/fixtures.py at commit 204583b, with the values its fixture names stand for written out. EVENT_WIRELESS_CLIENT_DISCONNECTED.",
+   "message": {
+    "meta": {
+     "rc": "ok",
+     "message": "events"
+    },
+    "data": [
+     {
+      "_id": "5ea32ff730c49e00f90dca1a",
+      "ap": "80:2a:a8:00:01:02",
+      "bytes": 459039,
+      "datetime": "2020-04-24T18:28:47Z",
+      "duration": 467,
+      "hostname": "client",
+      "key": "EVT_WU_Disconnected",
+      "msg": "User[00:00:00:00:00:01] disconnected from \"SSID\" (7m 47s connected, 448.28K bytes, last AP[80:2a:a8:00:01:02])",
+      "site_id": "5a32aa4ee4b0412345678910",
+      "ssid": "SSID",
+      "subsystem": "wlan",
+      "time": 1587752927000,
+      "user": "00:00:00:00:00:01"
+     }
+    ]
+   }
+  },
+  "wired_connected": {
+   "_source": "Recorded message, copied from Kane610/aiounifi (MIT) tests/fixtures.py at commit 204583b, with the values its fixture names stand for written out. EVENT_WIRELESS_CLIENT_WIRED_CONNECTED.",
+   "message": {
+    "meta": {
+     "rc": "ok",
+     "message": "events"
+    },
+    "data": [
+     {
+      "_id": "5ea3304330c49e00f90dcc35",
+      "datetime": "2020-04-24T18:30:22Z",
+      "key": "EVT_LU_Connected",
+      "msg": "User['00:00:00:00:00:01'] has connected to LAN",
+      "network": "LAN",
+      "site_id": "5a32aa4ee4b0412345678910",
+      "subsystem": "lan",
+      "time": 1587753022473,
+      "user": "00:00:00:00:00:01"
+     }
+    ]
+   }
+  },
+  "wired_disconnected": {
+   "_source": "Recorded message, copied from Kane610/aiounifi (MIT) tests/fixtures.py at commit 204583b, with the values its fixture names stand for written out. EVENT_WIRELESS_CLIENT_WIRED_DISCONNECTED.",
+   "message": {
+    "meta": {
+     "rc": "ok",
+     "message": "events"
+    },
+    "data": [
+     {
+      "_id": "5ea3318a30c49e00f90dd8c4",
+      "bytes": 0,
+      "datetime": "2020-04-24T18:30:27Z",
+      "duration": 5,
+      "hostname": "client",
+      "key": "EVT_LU_Disconnected",
+      "msg": "User['00:00:00:00:00:01'] disconnected from \"LAN\" (5s connected, 0.00 bytes)",
+      "network": "LAN",
+      "site_id": "5a32aa4ee4b0412345678910",
+      "subsystem": "lan",
+      "time": 1587753027000,
+      "user": "00:00:00:00:00:01"
+     }
+    ]
+   }
+  },
+  "switch_connected": {
+   "_source": "Recorded message, copied from Kane610/aiounifi (MIT) tests/fixtures.py at commit 204583b, with the values its fixture names stand for written out. EVENT_SWITCH_16_CONNECTED.",
+   "message": {
+    "meta": {
+     "rc": "ok",
+     "message": "events"
+    },
+    "data": [
+     {
+      "_id": "5eae82572ab79c00f9d39b38",
+      "datetime": "2020-05-03T08:35:35Z",
+      "key": "EVT_SW_Connected",
+      "msg": "Switch[fc:ec:da:11:22:33] was connected",
+      "site_id": "5a32aa4ee4b0412345678910",
+      "subsystem": "lan",
+      "sw": "fc:ec:da:11:22:33",
+      "sw_name": "Switch 16",
+      "time": 1588494935241
+     }
+    ]
+   }
+  },
+  "switch_restarted": {
+   "_source": "Recorded message, copied from Kane610/aiounifi (MIT) tests/fixtures.py at commit 204583b, with the values its fixture names stand for written out. EVENT_SWITCH_16_RESTARTED_UNKOWN.",
+   "message": {
+    "meta": {
+     "rc": "ok",
+     "message": "events"
+    },
+    "data": [
+     {
+      "_id": "5ea9e37030c49e010363ee0b",
+      "datetime": "2020-04-29T20:27:24Z",
+      "key": "EVT_SW_RestartedUnknown",
+      "msg": "Switch[fc:ec:da:11:22:33] was restarted",
+      "site_id": "5a32aa4ee4b0412345678910",
+      "subsystem": "lan",
+      "sw": "fc:ec:da:11:22:33",
+      "sw_name": "Switch 16",
+      "time": 1588192044198
+     }
+    ]
+   }
+  },
+  "switch_lost_contact": {
+   "_source": "Recorded message, copied from Kane610/aiounifi (MIT) tests/fixtures.py at commit 204583b, with the values its fixture names stand for written out. EVENT_SWITCH_16_LOST_CONTACT.",
+   "message": {
+    "meta": {
+     "rc": "ok",
+     "message": "events"
+    },
+    "data": [
+     {
+      "_id": "5eae7fe02ab79c00f9d38960",
+      "datetime": "2020-05-03T08:25:04Z",
+      "key": "EVT_SW_Lost_Contact",
+      "msg": "Switch[fc:ec:da:11:22:33] was disconnected",
+      "site_id": "5a32aa4ee4b0412345678910",
+      "subsystem": "lan",
+      "sw": "fc:ec:da:11:22:33",
+      "sw_name": "Switch 16",
+      "time": 1588494304030
+     }
+    ]
+   }
+  },
+  "switch_upgraded": {
+   "_source": "Recorded message, copied from Kane610/aiounifi (MIT) tests/fixtures.py at commit 204583b, with the values its fixture names stand for written out. EVENT_SWITCH_16_UPGRADED. aiounifi's fixture gives it the same _id as the lost-contact event; here the last digit is changed, as two real events never share one.",
+   "message": {
+    "meta": {
+     "rc": "ok",
+     "message": "events"
+    },
+    "data": [
+     {
+      "_id": "5eae7fe02ab79c00f9d38961",
+      "datetime": "2020-05-09T20:06:37Z",
+      "key": "EVT_SW_Upgraded",
+      "msg": "Switch[fc:ec:da:11:22:33] was upgraded from \"4.0.66.10832\" to \"4.3.13.11253\"",
+      "site_id": "5a32aa4ee4b0412345678910",
+      "subsystem": "lan",
+      "sw": "fc:ec:da:11:22:33",
+      "sw_name": "Switch 16",
+      "time": 1589054797635,
+      "version_from": "4.0.66.10832",
+      "version_to": "4.3.13.11253"
+     }
+    ]
+   }
+  }
+ },
+ "documented": {
+  "ap_restarted": {
+   "_source": "Built by hand, not recorded. The key is in durosity/Indigo-Unifi's and aiounifi's event tables; the shape follows aiounifi's recorded switch events, with the ap or gw field durosity's plugin routes by.",
+   "message": {
+    "meta": {
+     "rc": "ok",
+     "message": "events"
+    },
+    "data": [
+     {
+      "_id": "d0000000000000000000a001",
+      "key": "EVT_AP_Restarted",
+      "ap": "80:2a:a8:00:01:02",
+      "ap_name": "ACCESS POINT AC PRO",
+      "subsystem": "wlan",
+      "time": 1600000001000,
+      "msg": "AP[80:2a:a8:00:01:02] was restarted"
+     }
+    ]
+   }
+  },
+  "gateway_restarted": {
+   "_source": "Built by hand, not recorded. The key is in durosity/Indigo-Unifi's and aiounifi's event tables; the shape follows aiounifi's recorded switch events, with the ap or gw field durosity's plugin routes by.",
+   "message": {
+    "meta": {
+     "rc": "ok",
+     "message": "events"
+    },
+    "data": [
+     {
+      "_id": "d0000000000000000000a002",
+      "key": "EVT_GW_Restarted",
+      "gw": "78:8a:20:33:44:55",
+      "gw_name": "USG",
+      "subsystem": "wan",
+      "time": 1600000002000,
+      "msg": "Gateway[78:8a:20:33:44:55] was restarted"
+     }
+    ]
+   }
+  },
+  "ap_lost_contact": {
+   "_source": "Built by hand, not recorded. The key is in durosity/Indigo-Unifi's and aiounifi's event tables; the shape follows aiounifi's recorded switch events, with the ap or gw field durosity's plugin routes by.",
+   "message": {
+    "meta": {
+     "rc": "ok",
+     "message": "events"
+    },
+    "data": [
+     {
+      "_id": "d0000000000000000000a003",
+      "key": "EVT_AP_Lost_Contact",
+      "ap": "80:2a:a8:00:01:02",
+      "subsystem": "wlan",
+      "time": 1600000003000,
+      "msg": "AP[80:2a:a8:00:01:02] was disconnected"
+     }
+    ]
+   }
+  },
+  "ap_connected": {
+   "_source": "Built by hand, not recorded. The key is in durosity/Indigo-Unifi's and aiounifi's event tables; the shape follows aiounifi's recorded switch events, with the ap or gw field durosity's plugin routes by.",
+   "message": {
+    "meta": {
+     "rc": "ok",
+     "message": "events"
+    },
+    "data": [
+     {
+      "_id": "d0000000000000000000a004",
+      "key": "EVT_AP_Connected",
+      "ap": "80:2a:a8:00:01:02",
+      "subsystem": "wlan",
+      "time": 1600000004000,
+      "msg": "AP[80:2a:a8:00:01:02] was connected"
+     }
+    ]
+   }
+  },
+  "ap_upgraded": {
+   "_source": "Built by hand, not recorded. The key is in durosity/Indigo-Unifi's and aiounifi's event tables; the shape follows aiounifi's recorded switch events, with the ap or gw field durosity's plugin routes by.",
+   "message": {
+    "meta": {
+     "rc": "ok",
+     "message": "events"
+    },
+    "data": [
+     {
+      "_id": "d0000000000000000000a005",
+      "key": "EVT_AP_Upgraded",
+      "ap": "80:2a:a8:00:01:02",
+      "subsystem": "wlan",
+      "time": 1600000005000,
+      "version_from": "6.5.28",
+      "version_to": "6.6.55",
+      "msg": "AP[80:2a:a8:00:01:02] was upgraded"
+     }
+    ]
+   }
+  },
+  "ap_upgrade_failed": {
+   "_source": "Built by hand, not recorded. The key is in durosity/Indigo-Unifi's and aiounifi's event tables; the shape follows aiounifi's recorded switch events, with the ap or gw field durosity's plugin routes by.",
+   "message": {
+    "meta": {
+     "rc": "ok",
+     "message": "events"
+    },
+    "data": [
+     {
+      "_id": "d0000000000000000000a006",
+      "key": "EVT_AP_UpgradeFailed",
+      "ap": "80:2a:a8:00:01:02",
+      "subsystem": "wlan",
+      "time": 1600000006000,
+      "msg": "AP[80:2a:a8:00:01:02] upgrade failed"
+     }
+    ]
+   }
+  },
+  "switch_adopted": {
+   "_source": "Built by hand, not recorded. The key is in durosity/Indigo-Unifi's and aiounifi's event tables; the shape follows aiounifi's recorded switch events, with the ap or gw field durosity's plugin routes by.",
+   "message": {
+    "meta": {
+     "rc": "ok",
+     "message": "events"
+    },
+    "data": [
+     {
+      "_id": "d0000000000000000000a007",
+      "key": "EVT_SW_Adopted",
+      "sw": "fc:ec:da:11:22:33",
+      "sw_name": "Switch 16",
+      "subsystem": "lan",
+      "time": 1600000007000,
+      "msg": "Switch[fc:ec:da:11:22:33] was adopted"
+     }
+    ]
+   }
+  },
+  "switch_overheat": {
+   "_source": "Built by hand, not recorded. The key is in durosity/Indigo-Unifi's and aiounifi's event tables; the shape follows aiounifi's recorded switch events, with the ap or gw field durosity's plugin routes by.",
+   "message": {
+    "meta": {
+     "rc": "ok",
+     "message": "events"
+    },
+    "data": [
+     {
+      "_id": "d0000000000000000000a008",
+      "key": "EVT_SW_Overheat",
+      "sw": "fc:ec:da:11:22:33",
+      "sw_name": "Switch 16",
+      "subsystem": "lan",
+      "time": 1600000008000,
+      "msg": "Switch[fc:ec:da:11:22:33] is overheating"
+     }
+    ]
+   }
+  },
+  "poe_overload": {
+   "_source": "Built by hand, not recorded. The key is in durosity/Indigo-Unifi's and aiounifi's event tables and the field names are those of NetworkEventData in Scrounger/ioBroker.unifi-network (MIT) src/lib/api/network-types.ts. The msg wording is made up and nothing reads it.",
+   "message": {
+    "meta": {
+     "rc": "ok",
+     "message": "events"
+    },
+    "data": [
+     {
+      "_id": "d0000000000000000000a009",
+      "key": "EVT_SW_PoeOverload",
+      "sw": "fc:ec:da:11:22:33",
+      "sw_name": "Switch 16",
+      "port": 4,
+      "subsystem": "lan",
+      "time": 1600000009000,
+      "msg": "Switch[fc:ec:da:11:22:33] PoE overload on port 4"
+     }
+    ]
+   }
+  },
+  "poe_disconnect": {
+   "_source": "Built by hand, not recorded. The key is in durosity/Indigo-Unifi's and aiounifi's event tables and the field names are those of NetworkEventData in Scrounger/ioBroker.unifi-network (MIT) src/lib/api/network-types.ts. The msg wording is made up and nothing reads it.",
+   "message": {
+    "meta": {
+     "rc": "ok",
+     "message": "events"
+    },
+    "data": [
+     {
+      "_id": "d0000000000000000000a010",
+      "key": "EVT_SW_PoeDisconnect",
+      "sw": "fc:ec:da:11:22:33",
+      "sw_name": "Switch 16",
+      "port": 4,
+      "subsystem": "lan",
+      "time": 1600000010000,
+      "msg": "Switch[fc:ec:da:11:22:33] PoE port 4 disconnected"
+     }
+    ]
+   }
+  },
+  "rogue_ap": {
+   "_source": "Built by hand, not recorded. The key is in durosity/Indigo-Unifi's and aiounifi's event tables; the shape follows aiounifi's recorded switch events, with the ap or gw field durosity's plugin routes by.",
+   "message": {
+    "meta": {
+     "rc": "ok",
+     "message": "events"
+    },
+    "data": [
+     {
+      "_id": "d0000000000000000000a011",
+      "key": "EVT_AP_DetectRogueAP",
+      "ap": "80:2a:a8:00:01:02",
+      "subsystem": "wlan",
+      "time": 1600000011000,
+      "msg": "AP[80:2a:a8:00:01:02] detected a rogue AP"
+     }
+    ]
+   }
+  },
+  "rogue_dhcp": {
+   "_source": "Built by hand, not recorded. The key is in durosity/Indigo-Unifi's and aiounifi's event tables and the field names are those of NetworkEventData in Scrounger/ioBroker.unifi-network (MIT) src/lib/api/network-types.ts. The msg wording is made up and nothing reads it.",
+   "message": {
+    "meta": {
+     "rc": "ok",
+     "message": "events"
+    },
+    "data": [
+     {
+      "_id": "d0000000000000000000a012",
+      "key": "EVT_SW_DetectRogueDHCP",
+      "sw": "fc:ec:da:11:22:33",
+      "port": 7,
+      "subsystem": "lan",
+      "time": 1600000012000,
+      "msg": "Switch[fc:ec:da:11:22:33] detected a rogue DHCP server"
+     }
+    ]
+   }
+  },
+  "radar": {
+   "_source": "Built by hand, not recorded. The key is in durosity/Indigo-Unifi's and aiounifi's event tables and the field names are those of NetworkEventData in Scrounger/ioBroker.unifi-network (MIT) src/lib/api/network-types.ts. The msg wording is made up and nothing reads it.",
+   "message": {
+    "meta": {
+     "rc": "ok",
+     "message": "events"
+    },
+    "data": [
+     {
+      "_id": "d0000000000000000000a013",
+      "key": "EVT_AP_RadarDetected",
+      "ap": "80:2a:a8:00:01:02",
+      "channel": "100",
+      "subsystem": "wlan",
+      "time": 1600000013000,
+      "msg": "AP[80:2a:a8:00:01:02] detected radar on channel 100"
+     }
+    ]
+   }
+  },
+  "interference": {
+   "_source": "Built by hand, not recorded. The key is in durosity/Indigo-Unifi's and aiounifi's event tables; the shape follows aiounifi's recorded switch events, with the ap or gw field durosity's plugin routes by.",
+   "message": {
+    "meta": {
+     "rc": "ok",
+     "message": "events"
+    },
+    "data": [
+     {
+      "_id": "d0000000000000000000a014",
+      "key": "EVT_AP_PossibleInterference",
+      "ap": "80:2a:a8:00:01:02",
+      "subsystem": "wlan",
+      "time": 1600000014000,
+      "msg": "AP[80:2a:a8:00:01:02] possible interference"
+     }
+    ]
+   }
+  },
+  "stp_blocking": {
+   "_source": "Built by hand, not recorded. The key is in durosity/Indigo-Unifi's and aiounifi's event tables and the field names are those of NetworkEventData in Scrounger/ioBroker.unifi-network (MIT) src/lib/api/network-types.ts. The msg wording is made up and nothing reads it.",
+   "message": {
+    "meta": {
+     "rc": "ok",
+     "message": "events"
+    },
+    "data": [
+     {
+      "_id": "d0000000000000000000a015",
+      "key": "EVT_SW_StpPortBlocking",
+      "sw": "fc:ec:da:11:22:33",
+      "port": 2,
+      "subsystem": "lan",
+      "time": 1600000015000,
+      "msg": "Switch[fc:ec:da:11:22:33] port 2 is STP blocked"
+     }
+    ]
+   }
+  },
+  "wan_down": {
+   "_source": "Built by hand, not recorded. The key is in durosity/Indigo-Unifi's and aiounifi's event tables and the field names are those of NetworkEventData in Scrounger/ioBroker.unifi-network (MIT) src/lib/api/network-types.ts. The msg wording is made up and nothing reads it. ioBroker's eventHandler.ts reads the gateway from gw or dm, the port from iface, and treats state 'inactive' as the port being down.",
+   "message": {
+    "meta": {
+     "rc": "ok",
+     "message": "events"
+    },
+    "data": [
+     {
+      "_id": "d0000000000000000000a016",
+      "key": "EVT_GW_WANTransition",
+      "gw": "78:8a:20:33:44:55",
+      "iface": "eth8",
+      "state": "inactive",
+      "subsystem": "wan",
+      "time": 1600000016000,
+      "msg": "Gateway[78:8a:20:33:44:55] WAN iface eth8 transition to state inactive"
+     }
+    ]
+   }
+  },
+  "wan_up": {
+   "_source": "Built by hand, not recorded. The key is in durosity/Indigo-Unifi's and aiounifi's event tables and the field names are those of NetworkEventData in Scrounger/ioBroker.unifi-network (MIT) src/lib/api/network-types.ts. The msg wording is made up and nothing reads it.",
+   "message": {
+    "meta": {
+     "rc": "ok",
+     "message": "events"
+    },
+    "data": [
+     {
+      "_id": "d0000000000000000000a017",
+      "key": "EVT_GW_WANTransition",
+      "gw": "78:8a:20:33:44:55",
+      "iface": "eth8",
+      "state": "active",
+      "subsystem": "wan",
+      "time": 1600000017000,
+      "msg": "Gateway[78:8a:20:33:44:55] WAN iface eth8 transition to state active"
+     }
+    ]
+   }
+  },
+  "wan_alarm_sentence": {
+   "_source": "The alarm record shown in PHeonix25/unifi_alerts (MIT) docs/UNIFI.md, 'Response structure': no gw, iface, state or time, only the sentence.",
+   "message": {
+    "meta": {
+     "rc": "ok",
+     "message": "events"
+    },
+    "data": [
+     {
+      "key": "EVT_GW_WANTransition",
+      "msg": "WAN port (eth8) transitioned from connected to disconnected",
+      "datetime": "2024-01-15T10:30:00",
+      "subsystem": "wan"
+     }
+    ]
+   }
+  },
+  "roam": {
+   "_source": "Built by hand, not recorded. The key is in durosity/Indigo-Unifi's and aiounifi's event tables and the field names are those of NetworkEventData in Scrounger/ioBroker.unifi-network (MIT) src/lib/api/network-types.ts. The msg wording is made up and nothing reads it. kw123/unifi's plugin.py reads the same ap_from, ap_to, channel_from and channel_to from EVT_WU_Roam.",
+   "message": {
+    "meta": {
+     "rc": "ok",
+     "message": "events"
+    },
+    "data": [
+     {
+      "_id": "d0000000000000000000a018",
+      "key": "EVT_WU_Roam",
+      "user": "00:00:00:00:00:01",
+      "hostname": "client",
+      "ap_from": "80:2a:a8:00:01:02",
+      "ap_to": "80:2a:a8:00:01:03",
+      "channel_from": "1",
+      "channel_to": "44",
+      "radio_from": "ng",
+      "radio_to": "na",
+      "ssid": "SSID",
+      "subsystem": "wlan",
+      "time": 1600000018000,
+      "msg": "User[00:00:00:00:00:01] roams from AP[80:2a:a8:00:01:02] to AP[80:2a:a8:00:01:03]"
+     }
+    ]
+   }
+  },
+  "roam_radio": {
+   "_source": "Built by hand, not recorded. The key is in durosity/Indigo-Unifi's and aiounifi's event tables and the field names are those of NetworkEventData in Scrounger/ioBroker.unifi-network (MIT) src/lib/api/network-types.ts. The msg wording is made up and nothing reads it.",
+   "message": {
+    "meta": {
+     "rc": "ok",
+     "message": "events"
+    },
+    "data": [
+     {
+      "_id": "d0000000000000000000a019",
+      "key": "EVT_WU_RoamRadio",
+      "user": "00:00:00:00:00:01",
+      "hostname": "client",
+      "ap": "80:2a:a8:00:01:02",
+      "channel_from": "1",
+      "channel_to": "44",
+      "radio_from": "ng",
+      "radio_to": "na",
+      "ssid": "SSID",
+      "subsystem": "wlan",
+      "time": 1600000019000,
+      "msg": "User[00:00:00:00:00:01] roams from channel 1 to 44 on AP[80:2a:a8:00:01:02]"
+     }
+    ]
+   }
+  },
+  "threat": {
+   "_source": "Built by hand, not recorded. The key is in durosity's and aiounifi's tables; the field names (src_ip, dest_ip, inner_alert_signature, catname) are the ones kw123/unifi's plugin.py reads from a security event.",
+   "message": {
+    "meta": {
+     "rc": "ok",
+     "message": "events"
+    },
+    "data": [
+     {
+      "_id": "d0000000000000000000a020",
+      "key": "EVT_IPS_IpsAlert",
+      "gw": "78:8a:20:33:44:55",
+      "src_ip": "203.0.113.9",
+      "dest_ip": "192.168.1.20",
+      "proto": "TCP",
+      "catname": "scan",
+      "inner_alert_signature": "ET SCAN Potential SSH Scan",
+      "inner_alert_severity": 2,
+      "subsystem": "www",
+      "time": 1600000020000,
+      "msg": "IPS Alert 2: Attempted Information Leak"
+     }
+    ]
+   }
+  },
+  "admin_login": {
+   "_source": "Built by hand, not recorded. The key is in durosity's and aiounifi's tables. The admin field is one kw123/unifi reads on other EVT_ events; the ip field is an assumption. oznu/unifi-events' README says the controller does not send this event on the stream at all.",
+   "message": {
+    "meta": {
+     "rc": "ok",
+     "message": "events"
+    },
+    "data": [
+     {
+      "_id": "d0000000000000000000a021",
+      "key": "EVT_AD_Login",
+      "admin": "clive",
+      "ip": "192.168.1.50",
+      "subsystem": "admin",
+      "time": 1600000021000,
+      "msg": "Admin[clive] log in from 192.168.1.50"
+     }
+    ]
+   }
+  },
+  "update_available": {
+   "_source": "Built by hand, not recorded. The key is in durosity's table (EVT_AD_Update_Available); the version field is an assumption.",
+   "message": {
+    "meta": {
+     "rc": "ok",
+     "message": "events"
+    },
+    "data": [
+     {
+      "_id": "d0000000000000000000a022",
+      "key": "EVT_AD_Update_Available",
+      "version": "10.1.85",
+      "subsystem": "admin",
+      "time": 1600000022000,
+      "msg": "Controller update 10.1.85 is available"
+     }
+    ]
+   }
+  },
+  "newer_client_connected": {
+   "_source": "Built by hand from jens-maus/node-unifi (MIT) examples/listen-events.js, which reads alert.client_connected with data[0].timestamp and data[0].parameters.CLIENT.id and .name. That the id is the client's MAC is an assumption.",
+   "message": {
+    "meta": {
+     "rc": "ok",
+     "message": "alert"
+    },
+    "data": [
+     {
+      "key": "client_connected",
+      "id": "d0000000000000000000a023",
+      "timestamp": 1600000023000,
+      "parameters": {
+       "CLIENT": {
+        "id": "00:00:00:00:00:01",
+        "name": "Client 1"
+       }
+      }
+     }
+    ]
+   }
+  },
+  "newer_client_disconnected": {
+   "_source": "Built by hand, as newer_client_connected, from jens-maus/node-unifi (MIT) examples/listen-events.js (alert.client_disconnected).",
+   "message": {
+    "meta": {
+     "rc": "ok",
+     "message": "alert"
+    },
+    "data": [
+     {
+      "key": "client_disconnected",
+      "id": "d0000000000000000000a024",
+      "timestamp": 1600000024000,
+      "parameters": {
+       "CLIENT": {
+        "id": "00:00:00:00:00:01",
+        "name": "Client 1"
+       }
+      }
+     }
+    ]
+   }
+  },
+  "unknown_key": {
+   "_source": "Built by hand: a name no table lists, to prove an unknown event is counted and does nothing else.",
+   "message": {
+    "meta": {
+     "rc": "ok",
+     "message": "events"
+    },
+    "data": [
+     {
+      "_id": "d0000000000000000000a025",
+      "key": "EVT_ZZ_SomethingNew",
+      "time": 1600000025000,
+      "msg": "something new"
+     }
+    ]
+   }
+  },
+  "sta_sync": {
+   "_source": "Built by hand. aiounifi's MessageKey.CLIENT is 'sta:sync' and its rows are client rows; these fields are from its recorded WIRELESS_CLIENT.",
+   "message": {
+    "meta": {
+     "rc": "ok",
+     "message": "sta:sync"
+    },
+    "data": [
+     {
+      "mac": "00:00:00:00:00:01",
+      "ap_mac": "80:2a:a8:00:01:02",
+      "essid": "SSID",
+      "hostname": "client"
+     },
+     {
+      "mac": "00:00:00:00:00:99",
+      "ap_mac": "80:2a:a8:00:01:02",
+      "essid": "SSID",
+      "hostname": "other"
+     }
+    ]
+   }
+  },
+  "setting_sync_with_password": {
+   "_source": "Built by hand. A settings sync has rows with a 'key' and can carry a password (aiounifi's message.py warns that unknown messages 'can hold credentials'). Nothing of it may leave the listener.",
+   "message": {
+    "meta": {
+     "rc": "ok",
+     "message": "setting:sync"
+    },
+    "data": [
+     {
+      "key": "mgmt",
+      "x_ssh_username": "admin",
+      "x_ssh_password": "FIXTURE-SECRET-1"
+     }
+    ]
+   }
+  },
+  "event_with_extra_secret": {
+   "_source": "Built by hand: a real key with a field the plugin has no use for, to prove only the listed fields are kept.",
+   "message": {
+    "meta": {
+     "rc": "ok",
+     "message": "events"
+    },
+    "data": [
+     {
+      "_id": "d0000000000000000000a026",
+      "key": "EVT_AP_Restarted",
+      "ap": "80:2a:a8:00:01:02",
+      "time": 1600000026000,
+      "x_passphrase": "FIXTURE-SECRET-2",
+      "msg": "AP[80:2a:a8:00:01:02] was restarted"
+     }
+    ]
+   }
+  }
+ }
+}
