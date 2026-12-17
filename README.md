@@ -2,7 +2,7 @@
 
 **See how well your UniFi Wi-Fi is working from Indigo, and which settings are holding it back.**
 
-**Version:** 0.14.1 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later and a UniFi controller
+**Version:** 0.15.0 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later and a UniFi controller
 
 **[Read the full guide](https://highsteads.github.io/UniFiHealth/)** — setting up, what everything means, and what to do when something goes wrong.
 
@@ -67,6 +67,8 @@ UniFi Health runs happily alongside [durosity's UniFi plugin](https://github.com
 The [full guide](https://highsteads.github.io/UniFiHealth/) goes through each step, explains every setting, and covers what to do if something does not work.
 
 ## What's new
+
+**v0.15.0** — UniFi Health can listen to the controller's **live event stream**: eighteen new **Live Event** triggers for a device restarting, losing contact or coming back, firmware updates, adoption, a switch overheating, a PoE overload, a rogue access point or DHCP server, radar, interference, a port blocked to stop a loop, an internet port failing over or coming back, a client roaming, a threat alert, an administrator signing in and a controller update, and a phone you follow shows as home as soon as the controller says it has joined. A **UniFi Switch Port** device can turn its port off and on and set its PoE to off, automatic or passive 24 V, changing only that one port and never a port profile, with the router, uplinks, ports with other UniFi devices behind them and this Mac's path all refused. Everything new is built from the documents and not yet proven on a real controller.
 
 **v0.14.1** — The gateway's link speed now shows the speed of the cable the internet line runs over. On a broadband line that signs in with PPPoE, as many UK fibre lines do, it used to show the router's made-up 10,000 Mb/s for the sign-in itself. An internet port that is down now reads no speed instead of a leftover figure. **Proven here** on a UniFi Dream Router 7.
 
