@@ -1,0 +1,257 @@
+{
+ "_source": "Cut down from the house's own UniFi US-8-60W record (UniFi Network 11), read with Show This Device's Record in the Log on 17-12-2026. The plugin's dump had already masked secrets, MACs and addresses; here each masked MAC is replaced by a made-up locally administered one (02:00:00:...), addresses by 192.168.1.20, and the network id by a made-up one. Field names and values are otherwise as read. No port was switched off, so how Network 11 stores a port turned off is not in it.",
+ "_id": "sw-us8-60w-0001",
+ "mac": "02:00:00:00:08:60",
+ "name": "Garage Switch",
+ "model": "US8P60",
+ "type": "usw",
+ "state": 1,
+ "ip": "192.168.1.20",
+ "version": "7.6.11.17272",
+ "port_overrides": [
+  {
+   "forward": "all",
+   "native_networkconf_id": "net-lan-000000000001",
+   "poe_mode": "off",
+   "port_idx": 7
+  }
+ ],
+ "lldp_table": [
+  {
+   "chassis_id": "02:00:00:00:f1:e8",
+   "is_wired": true,
+   "local_port_idx": 1,
+   "local_port_name": "Port 1",
+   "port_descr": "",
+   "port_id": "Port 2"
+  },
+  {
+   "chassis_id": "02:00:00:00:a0:02",
+   "is_wired": true,
+   "local_port_idx": 2,
+   "local_port_name": "Port 2",
+   "mgmt_ips": [
+    "192.168.1.20"
+   ],
+   "port_descr": "",
+   "port_id": "Port 6"
+  }
+ ],
+ "downlink_table": [
+  {
+   "full_duplex": true,
+   "mac": "02:00:00:00:a0:02",
+   "port_idx": 2,
+   "speed": 1000
+  }
+ ],
+ "uplink": {
+  "uplink_mac": "02:00:00:00:f1:e8",
+  "uplink_remote_port": 2,
+  "uplink_device_name": "Server Room Switch",
+  "port_idx": 1,
+  "type": "wire",
+  "up": true
+ },
+ "port_table": [
+  {
+   "port_idx": 1,
+   "name": "Port 1",
+   "enable": true,
+   "enabled": true,
+   "forward": "all",
+   "up": true,
+   "is_uplink": true,
+   "media": "GE",
+   "speed": 1000,
+   "full_duplex": true,
+   "port_poe": false,
+   "poe_caps": 0,
+   "link_down_count": 0,
+   "mac_table_count": 2,
+   "last_connection": {
+    "connected": true,
+    "connected_at": 1797402792,
+    "ip": "192.168.1.20",
+    "last_seen": 1797402792,
+    "mac": "02:00:00:00:f1:e8"
+   },
+   "op_mode": "switch"
+  },
+  {
+   "port_idx": 2,
+   "name": "Port 2",
+   "enable": true,
+   "enabled": true,
+   "forward": "all",
+   "up": true,
+   "is_uplink": false,
+   "media": "GE",
+   "speed": 1000,
+   "full_duplex": true,
+   "port_poe": false,
+   "poe_caps": 0,
+   "link_down_count": 6,
+   "mac_table_count": 12,
+   "last_connection": {
+    "connected": true,
+    "connected_at": 1797421762,
+    "ip": "192.168.1.20",
+    "last_seen": 1797421762,
+    "mac": "02:00:00:00:a0:02"
+   },
+   "op_mode": "switch"
+  },
+  {
+   "port_idx": 3,
+   "name": "Port 3",
+   "enable": true,
+   "enabled": true,
+   "forward": "all",
+   "up": true,
+   "is_uplink": false,
+   "media": "GE",
+   "speed": 100,
+   "full_duplex": true,
+   "port_poe": false,
+   "poe_caps": 0,
+   "link_down_count": 0,
+   "mac_table_count": 1,
+   "last_connection": {
+    "connected": true,
+    "connected_at": 1792962851,
+    "ip": "192.168.1.20",
+    "last_seen": 1797496588,
+    "mac": "02:00:00:00:c0:03"
+   },
+   "op_mode": "switch"
+  },
+  {
+   "port_idx": 4,
+   "name": "Port 4",
+   "enable": true,
+   "enabled": true,
+   "forward": "all",
+   "up": false,
+   "is_uplink": false,
+   "media": "GE",
+   "speed": 0,
+   "full_duplex": false,
+   "port_poe": false,
+   "poe_caps": 0,
+   "link_down_count": 0,
+   "mac_table_count": 0,
+   "op_mode": "switch"
+  },
+  {
+   "port_idx": 5,
+   "name": "Port 5",
+   "enable": true,
+   "enabled": true,
+   "forward": "all",
+   "up": false,
+   "is_uplink": false,
+   "media": "GE",
+   "speed": 0,
+   "full_duplex": false,
+   "port_poe": true,
+   "poe_caps": 1,
+   "poe_mode": "auto",
+   "poe_enable": false,
+   "poe_power": "0.00",
+   "poe_class": "Unknown",
+   "poe_good": false,
+   "link_down_count": 0,
+   "mac_table_count": 0,
+   "op_mode": "switch"
+  },
+  {
+   "port_idx": 6,
+   "name": "Port 6",
+   "enable": true,
+   "enabled": true,
+   "forward": "all",
+   "up": true,
+   "is_uplink": false,
+   "media": "GE",
+   "speed": 100,
+   "full_duplex": true,
+   "port_poe": true,
+   "poe_caps": 1,
+   "poe_mode": "auto",
+   "poe_enable": true,
+   "poe_power": "3.78",
+   "poe_class": "Class 3",
+   "poe_good": true,
+   "link_down_count": 0,
+   "mac_table_count": 1,
+   "last_connection": {
+    "connected": true,
+    "connected_at": 1783000938,
+    "ip": "192.168.1.20",
+    "last_seen": 1797496588,
+    "mac": "02:00:00:00:c0:06"
+   },
+   "op_mode": "switch"
+  },
+  {
+   "port_idx": 7,
+   "name": "Port 7",
+   "enable": true,
+   "enabled": true,
+   "forward": "all",
+   "up": false,
+   "is_uplink": false,
+   "media": "GE",
+   "speed": 0,
+   "full_duplex": false,
+   "port_poe": true,
+   "poe_caps": 1,
+   "poe_mode": "off",
+   "poe_enable": false,
+   "poe_power": "0.00",
+   "poe_class": "Unknown",
+   "poe_good": false,
+   "native_networkconf_id": "net-lan-000000000001",
+   "link_down_count": 7,
+   "mac_table_count": 0,
+   "last_connection": {
+    "connected": false,
+    "connected_at": 1796689737,
+    "ip": "192.168.1.20",
+    "last_seen": 1797076064,
+    "mac": "02:00:00:00:c0:07"
+   },
+   "op_mode": "switch"
+  },
+  {
+   "port_idx": 8,
+   "name": "Port 8",
+   "enable": true,
+   "enabled": true,
+   "forward": "all",
+   "up": true,
+   "is_uplink": false,
+   "media": "GE",
+   "speed": 100,
+   "full_duplex": true,
+   "port_poe": true,
+   "poe_caps": 1,
+   "poe_mode": "auto",
+   "poe_enable": true,
+   "poe_power": "1.33",
+   "poe_class": "Class 0",
+   "poe_good": true,
+   "link_down_count": 0,
+   "mac_table_count": 1,
+   "last_connection": {
+    "connected": true,
+    "connected_at": 1788210489,
+    "ip": "192.168.1.20",
+    "last_seen": 1797496588,
+    "mac": "02:00:00:00:c0:08"
+   },
+   "op_mode": "switch"
+  }
+ ]
+}

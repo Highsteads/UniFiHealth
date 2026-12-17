@@ -87,6 +87,112 @@
         <CallbackMethod>action_power_cycle_port_device</CallbackMethod>
     </Action>
 
+    <!-- 0.15.0: turn a switch port off or on, or set its PoE mode, by
+         changing that one port's entry in the switch's port_overrides. Never a
+         port profile. Built from the documents, not yet proven on a switch. -->
+    <Action id="turnThisPortOff" deviceFilter="self.unifiPort" uiPath="DeviceActions">
+        <Name>Turn This Port Off</Name>
+        <CallbackMethod>action_port_off_device</CallbackMethod>
+        <ConfigUI>
+            <Field id="portOffNote" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Whatever is plugged into the port loses its connection until the port is turned on again. Ports on the router, the switch's own uplink, a port with another UniFi device behind it, and a port the computer running Indigo or the controller reaches the network through are refused. A port is cut at most once in ten minutes.</Label>
+            </Field>
+        </ConfigUI>
+    </Action>
+
+    <Action id="turnThisPortOn" deviceFilter="self.unifiPort" uiPath="DeviceActions">
+        <Name>Turn This Port On</Name>
+        <CallbackMethod>action_port_on_device</CallbackMethod>
+    </Action>
+
+    <Action id="setPoeModeThisPort" deviceFilter="self.unifiPort" uiPath="DeviceActions">
+        <Name>Set This Port's PoE Mode</Name>
+        <CallbackMethod>action_set_poe_mode_device</CallbackMethod>
+        <ConfigUI>
+            <Field id="poeMode" type="menu">
+                <Label>PoE mode:</Label>
+                <List class="self" method="get_poe_mode_choices" dynamicReload="true"/>
+            </Field>
+            <Field id="poeModeNote" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Only the modes the port offers are listed. Off and passive 24 V have the same checks as turning a port off. Passive 24 V is always on and can damage a device that does not expect it.</Label>
+            </Field>
+        </ConfigUI>
+    </Action>
+
+    <Action id="turnSwitchPortOff" uiPath="DeviceActions">
+        <Name>Turn Switch Port Off</Name>
+        <CallbackMethod>action_port_off</CallbackMethod>
+        <ConfigUI>
+            <Field id="unifi_controller" type="menu">
+                <Label>UniFi Controller:</Label>
+                <List class="self" method="get_controller_list" dynamicReload="true"/>
+                <CallbackMethod>menuChanged</CallbackMethod>
+            </Field>
+            <Field id="portDevice" type="menu">
+                <Label>Switch:</Label>
+                <List class="self" method="get_port_control_device_list" dynamicReload="true"/>
+                <CallbackMethod>menuChanged</CallbackMethod>
+            </Field>
+            <Field id="portIdx" type="menu">
+                <Label>Port:</Label>
+                <List class="self" method="get_port_control_port_list" dynamicReload="true"/>
+            </Field>
+            <Field id="switchPortOffNote" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Whatever is plugged into the port loses its connection until the port is turned on again. Ports on the router, the switch's own uplink, a port with another UniFi device behind it, and a port the computer running Indigo or the controller reaches the network through are refused. A port is cut at most once in ten minutes.</Label>
+            </Field>
+        </ConfigUI>
+    </Action>
+
+    <Action id="turnSwitchPortOn" uiPath="DeviceActions">
+        <Name>Turn Switch Port On</Name>
+        <CallbackMethod>action_port_on</CallbackMethod>
+        <ConfigUI>
+            <Field id="unifi_controller" type="menu">
+                <Label>UniFi Controller:</Label>
+                <List class="self" method="get_controller_list" dynamicReload="true"/>
+                <CallbackMethod>menuChanged</CallbackMethod>
+            </Field>
+            <Field id="portDevice" type="menu">
+                <Label>Switch:</Label>
+                <List class="self" method="get_port_control_device_list" dynamicReload="true"/>
+                <CallbackMethod>menuChanged</CallbackMethod>
+            </Field>
+            <Field id="portIdx" type="menu">
+                <Label>Port:</Label>
+                <List class="self" method="get_port_control_port_list" dynamicReload="true"/>
+            </Field>
+        </ConfigUI>
+    </Action>
+
+    <Action id="setSwitchPortPoeMode" uiPath="DeviceActions">
+        <Name>Set Switch Port PoE Mode</Name>
+        <CallbackMethod>action_set_poe_mode</CallbackMethod>
+        <ConfigUI>
+            <Field id="unifi_controller" type="menu">
+                <Label>UniFi Controller:</Label>
+                <List class="self" method="get_controller_list" dynamicReload="true"/>
+                <CallbackMethod>menuChanged</CallbackMethod>
+            </Field>
+            <Field id="portDevice" type="menu">
+                <Label>Switch:</Label>
+                <List class="self" method="get_port_control_device_list" dynamicReload="true"/>
+                <CallbackMethod>menuChanged</CallbackMethod>
+            </Field>
+            <Field id="portIdx" type="menu">
+                <Label>Port:</Label>
+                <List class="self" method="get_port_control_port_list" dynamicReload="true"/>
+                <CallbackMethod>menuChanged</CallbackMethod>
+            </Field>
+            <Field id="poeMode" type="menu">
+                <Label>PoE mode:</Label>
+                <List class="self" method="get_poe_mode_choices" dynamicReload="true"/>
+            </Field>
+            <Field id="switchPoeModeNote" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Only the modes the chosen port offers are listed. Off and passive 24 V have the same checks as turning a port off. Passive 24 V is always on and can damage a device that does not expect it.</Label>
+            </Field>
+        </ConfigUI>
+    </Action>
+
     <!-- v0.12.0: client control via cmd/stamgr, on a UniFi WiFi Client device.
          A client that is a UniFi device, or the computer running Indigo, is
          never blocked. -->

@@ -7,9 +7,12 @@
 #              words. No Indigo and no network: everything works on the rows
 #              stat/device and stat/sta already return, so it runs under tests
 #              unchanged. The PoE port helpers it builds on are in poe_ports.py.
-# Author:      CliveS & Claude Sonnet 5.5
-# Date:        10-12-2026
-# Version:     1.0
+# Author:      CliveS & Claude Sonnet 5.5; Claude Opus 5.5 (1.1)
+# Date:        17-12-2026
+# Version:     1.1
+#
+# v1.1 (17-12-2026, UniFi Health 0.15.0): port_states adds portEnabled and
+#   poeModeText (port_control.py); the existing states are unchanged.
 #
 # Field names come from two places and are marked in the README as built from
 # the documents, not yet proven on this house:
@@ -27,6 +30,7 @@
 #     PoE fields and link_down_count were seen on a US-8-60W and a US-24-250W.
 
 import poe_ports
+import port_control
 
 # A port's media code and the fastest it can run. Only the codes seen in
 # recorded rows are listed ("GE" and "FE" and "SFP" in aiounifi's fixtures); an
@@ -262,6 +266,11 @@ def port_states(row, port_idx, clients=None):
         {"key": "isUplink", "value": port.get("is_uplink") is True},
         {"key": "poeCapable", "value": bool(port.get("port_poe"))},
         {"key": "poeMode", "value": str(port.get("poe_mode") or "")},
+        # 0.15.0: whether the port is turned on (port_control.port_enabled),
+        # and its PoE mode as a person says it.
+        {"key": "portEnabled", "value": port_control.port_enabled(row, port_idx) is not False},
+        {"key": "poeModeText", "value": port_control.poe_mode_words(port.get("poe_mode"))
+         if port.get("port_poe") else "no PoE"},
         {"key": "poeOn", "value": port.get("poe_enable") is True},
         {"key": "poeWatts", "value": _float(port.get("poe_power")) if port.get("poe_enable") is True else 0.0},
         {"key": "rxKBs", "value": kb_per_second(port, "rx_bytes-r")},
