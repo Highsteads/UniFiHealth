@@ -7,6 +7,10 @@ nav_order: 9
 
 The newest version is at the top.
 
+## 0.15.1 — 18 December 2026
+
+A patch with comments only. Adding port devices and the trigger's port list check for existing port devices differently, and each now says so in the code. Nothing the plugin does changes.
+
 ## 0.15.0 — 17 December 2026
 
 **The controller's live events.** UniFi Health can now listen to the controller's live event stream, one connection that stays open and tells Indigo what happens as it happens instead of at the next check. There are eighteen new triggers, all named "Live Event:", for a device restarting, losing contact or coming back, a firmware update finishing or failing, a device being adopted, a switch overheating, a PoE overload, a rogue access point or DHCP server, radar, interference, a port blocked to stop a loop, an internet port failing over or coming back, a client roaming, a threat alert, an administrator signing in and a controller update. Each can be set to one device or left on any, and each runs once for each event however often the controller sends it. A phone you follow is now shown home as soon as the controller says it has joined, because the news brings the next check forward. The stream only listens, never signs in by itself and uses the Site set on the controller device, and the regular checks carry on exactly as before if the controller will not offer it. The controller device gains five states: Event Stream State, Event Stream State Since, Last Controller Event, Controller Events Today, and the time of the newest event, which the plugin keeps so that no event is handled twice, there is a new setting, Listen for controller events, which is on to start with, and Show Event Stream Status in the plugin menu says what the controller has sent. All of this is built from the documents, not yet proven, and the Event Log says so the first time the stream connects. The event names and the way frames are sent are adapted from durosity's Indigo-Unifi, the test recordings are aiounifi's, and the field names were checked against ioBroker.unifi-network and node-unifi, all MIT.

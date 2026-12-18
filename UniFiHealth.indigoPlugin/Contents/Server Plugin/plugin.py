@@ -4,9 +4,9 @@
 # Description: UniFi Health - WiFi health, client/presence and a config audit
 #              for UniFi controllers (UDM/UDR + legacy). Read-mostly; cmd/devmgr
 #              actions for AP restart / locate and a PoE port power cycle.
-# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (0.7.3-0.9.3, 0.11.0-0.11.1); Claude Fable 5.2 (0.10.0-0.10.1); Claude Opus 5.5 (0.13.0-0.15.0); Claude Sonnet 5.5 (0.12.0)
-# Date:        17-12-2026
-# Version:     0.15.0
+# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (0.7.3-0.9.3, 0.11.0-0.11.1); Claude Fable 5.2 (0.10.0-0.10.1); Claude Opus 5.5 (0.13.0-0.15.0); Claude Sonnet 5.5 (0.12.0, 0.15.1)
+# Date:        18-12-2026 18:10
+# Version:     0.15.1
 #
 # v0.15.0 (17-12-2026): LIVE CONTROLLER EVENTS AND PORT CONTROL. A listener on
 #   the controller's event WebSocket (event_stream.py, event_hooks.py) with 18
@@ -428,7 +428,7 @@ LED_WAIT_SECONDS = 60
 # passthrough is a cut, see port_control.is_restoring).
 PORT_CHANGE_WAIT_SECONDS = 600
 
-PLUGIN_VERSION = "0.15.0"
+PLUGIN_VERSION = "0.15.1"
 FOLDER_NAME = "UniFi Health"
 
 
@@ -3487,7 +3487,10 @@ class Plugin(event_hooks.EventStreamMixin, indigo.PluginBase):
             or [(POE_NO_PORT, "- no ports listed -")]
 
     def get_port_device_choices(self, filter="", valuesDict=None, typeId="", targetId=0):
-        """v0.12.0: the trigger dialog's port list: any port, or one UniFi Port device."""
+        """v0.12.0: the trigger dialog's port list: any port, or one UniFi Port device.
+
+        Lists every port device on every switch. menu_add_port_devices checks
+        only the ports of the one switch it is making devices for."""
         items = [(str(dev.id), dev.name) for dev in indigo.devices.iter("self")
                  if dev.deviceTypeId == "unifiPort"]
         items.sort(key=lambda t: t[1].lower())
@@ -4756,7 +4759,11 @@ class Plugin(event_hooks.EventStreamMixin, indigo.PluginBase):
 
     def menu_add_port_devices(self, valuesDict=None, typeId=None):
         """v0.12.0: make a UniFi Port device for each of a switch's PoE ports,
-        linked ports or every port, skipping ports that already have one."""
+        linked ports or every port, skipping ports that already have one.
+
+        "Already has one" is judged on this switch's address alone (a port
+        device of another switch is no duplicate). get_port_device_choices
+        lists the port devices of all switches for the trigger dialog."""
         valuesDict = valuesDict or {}
         controller_id = self._dialog_controller_id(valuesDict)
         cache = self.controllers.get(controller_id)
