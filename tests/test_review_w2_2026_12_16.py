@@ -1006,6 +1006,21 @@ def test_ap_with_idle_radios_reads_nought_clients(monkeypatch):
     assert apd.states["numClients"] == 0
 
 
+def test_ap_client_count_counts_two_radios_on_one_band(monkeypatch):
+    stats = [{"radio": "ng", "num_sta": 3},
+             {"radio": "na", "num_sta": 5},
+             {"radio": "na", "num_sta": 7}]
+    apd = _one_ap(monkeypatch, ap_row(num_sta=15, radio_table_stats=stats))
+    assert apd.states["numClients"] == 15
+
+
+def test_ap_client_count_includes_the_6_ghz_radio(monkeypatch):
+    stats = [{"radio": "ng", "num_sta": 7}, {"radio": "na", "num_sta": 8},
+             {"radio": "6e", "num_sta": 3}]
+    apd = _one_ap(monkeypatch, ap_row(num_sta=20, radio_table_stats=stats))
+    assert apd.states["numClients"] == 18
+
+
 # -- the weakest connection is a Wi-Fi device's, never an invented 100 --------
 
 def _polled(monkeypatch, clients):
@@ -1038,3 +1053,16 @@ def test_weakest_satisfaction_is_not_written_when_no_wifi_device_has_a_score(mon
     ctrl = _polled(monkeypatch, [_client(1, 75, wired=True), _client(2, None), _client(3, -1)])
     assert ctrl.states["status"] == "Connected"
     assert "worstClientSatisfaction" not in ctrl.states
+
+
+def test_weakest_list_keeps_nought_and_sorts_as_numbers(monkeypatch):
+    ctrl = _polled(monkeypatch, [_client(1, 100), _client(2, 9), _client(3, 88), _client(4, 0)])
+    listed = json.loads(ctrl.states["worstClientsJson"])
+    assert [w["sat"] for w in listed] == [0, 9, 88, 100]
+
+
+def test_weakest_satisfaction_counts_a_client_with_no_wired_flag(monkeypatch):
+    client = _client(1, 80)
+    del client["is_wired"]
+    ctrl = _polled(monkeypatch, [client, _client(2, 90)])
+    assert ctrl.states["worstClientSatisfaction"] == 80

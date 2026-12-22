@@ -30,7 +30,7 @@ One for your controller. The device list shows **Connected**, **Sign-in refused*
 | **Number of APs** | How many access points the controller has. |
 | **Number of Clients** | How many devices are connected, wired and wireless together. |
 | **Worst AP Utilisation %** | The busiest channel on any band of any access point, counting only access points that are online and radios that are switched on. |
-| **Worst Client Satisfaction** | The lowest satisfaction score of any Wi-Fi device. Devices on a cable are left out. When no Wi-Fi device has a score, the last figure stays. |
+| **Worst Client Satisfaction** | The lowest satisfaction score of any Wi-Fi device. Devices on a cable are left out. When no Wi-Fi device has a score, the last figure stays. A controller that has never had a score reads 0 until the first one comes. |
 | **Config Audit Issue Count** | How many problems the settings check found across the access points that are online. [How it works](how-it-works.md) lists what it checks. |
 
 ### Your internet connection

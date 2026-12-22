@@ -2875,7 +2875,10 @@ class Plugin(event_hooks.EventStreamMixin, indigo.PluginBase):
         # An access point's clients are what its own radios hold. The row's
         # num_sta also counts wired devices on a router, so it is never used,
         # and with no radio count the last figure stands.
-        on_radio = [_as_int(stt.get(r, {}).get("num_sta"), None) for r in RADIO_BAND]
+        # Every Wi-Fi radio row counts: an access point can have two on one band.
+        on_radio = [_as_int(r.get("num_sta"), None)
+                    for r in _rows(data.get("radio_table_stats"))
+                    if r.get("radio") in RADIO_BAND]
         on_radio = [n for n in on_radio if n is not None]
         if on_radio:
             states.append({"key": "numClients", "value": sum(on_radio)})
