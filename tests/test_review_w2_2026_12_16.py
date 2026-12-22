@@ -16,6 +16,7 @@
 # Version:     1.0
 
 import copy
+import json
 import os
 import re
 import socket
@@ -970,3 +971,70 @@ def test_f100_the_newest_changelog_entry_is_this_version():
         headings = re.findall(r"^## (\d+\.\d+\.\d+)\b", f.read(), re.M)
     assert headings, "docs/changelog.md has no '## x.y.z' entry"
     assert headings[0] == version
+
+
+# -- an access point's client count is what its own radios hold ---------------
+
+def _one_ap(monkeypatch, row, states=None):
+    apd = w2.dev(20, "unifiAP", AP, {"unifi_controller": str(CTRL)}, states=states or {})
+    p = rig(monkeypatch, apd, devices=[row])
+    p.ap_devices = {20: CTRL}
+    p._update_ap(apd)
+    return apd
+
+
+def test_ap_client_count_leaves_out_what_a_router_has_on_cables(monkeypatch):
+    stats = [{"radio": "ng", "channel": 6, "num_sta": 11},
+             {"radio": "na", "channel": 36, "num_sta": 2},
+             {"radio": "6e", "channel": 5, "num_sta": None},
+             {"radio": "scan", "num_sta": 9}]
+    apd = _one_ap(monkeypatch, ap_row(num_sta=74, radio_table_stats=stats))
+    assert apd.states["numClients"] == 13
+
+
+def test_ap_client_count_is_not_written_when_no_radio_reports_one(monkeypatch):
+    apd = _one_ap(monkeypatch, ap_row(num_sta=5, radio_table_stats=None),
+                  states={"numClients": 3})
+    assert apd.states["numClients"] == 3
+    assert apd.states["onOffState"] is True
+
+
+def test_ap_with_idle_radios_reads_nought_clients(monkeypatch):
+    stats = [{"radio": "ng", "num_sta": 0}, {"radio": "na", "num_sta": 0}]
+    apd = _one_ap(monkeypatch, ap_row(num_sta=4, radio_table_stats=stats),
+                  states={"numClients": 3})
+    assert apd.states["numClients"] == 0
+
+
+# -- the weakest connection is a Wi-Fi device's, never an invented 100 --------
+
+def _polled(monkeypatch, clients):
+    p = rig(monkeypatch)
+    ctrl = MOD.indigo.devices[CTRL]
+    polling(p, ctrl, Session(clients=clients))
+    p._poll_controller(ctrl)
+    return ctrl
+
+
+def _client(n, sat, wired=False):
+    return {"mac": "aa:bb:cc:00:01:%02d" % n, "name": "Thing %d" % n,
+            "satisfaction": sat, "is_wired": wired}
+
+
+def test_weakest_satisfaction_ignores_devices_on_cables(monkeypatch):
+    ctrl = _polled(monkeypatch, [_client(1, 75, wired=True), _client(2, -1),
+                                 _client(3, 99), _client(4, 88)])
+    assert ctrl.states["worstClientSatisfaction"] == 88
+    listed = json.loads(ctrl.states["worstClientsJson"])
+    assert [w["sat"] for w in listed] == [88, 99], "a score of -1 is no score"
+
+
+def test_weakest_satisfaction_of_nought_is_a_score(monkeypatch):
+    ctrl = _polled(monkeypatch, [_client(1, 90), _client(2, 0)])
+    assert ctrl.states["worstClientSatisfaction"] == 0
+
+
+def test_weakest_satisfaction_is_not_written_when_no_wifi_device_has_a_score(monkeypatch):
+    ctrl = _polled(monkeypatch, [_client(1, 75, wired=True), _client(2, None), _client(3, -1)])
+    assert ctrl.states["status"] == "Connected"
+    assert "worstClientSatisfaction" not in ctrl.states

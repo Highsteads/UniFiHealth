@@ -2009,8 +2009,9 @@ class Plugin(event_hooks.EventStreamMixin, indigo.PluginBase):
                 if not radio_is_on(ap, radio.get("radio")):
                     continue
                 worst_util = max(worst_util, _as_int(radio.get("cu_total"), 0))
-        sats = [_as_int(c.get("satisfaction"), None) for c in clients]
-        worst_sat = min([x for x in sats if x is not None and x >= 0] or [100])
+        sats = [_as_int(c.get("satisfaction"), None) for c in clients
+                if not c.get("is_wired")]
+        worst_sat = min([x for x in sats if x is not None and x >= 0], default=None)
 
         # v0.7.3: every controller state goes in ONE write per poll, so SQL
         # Logger stores one history row instead of one per changed state.
@@ -2021,9 +2022,11 @@ class Plugin(event_hooks.EventStreamMixin, indigo.PluginBase):
             {"key": "numAPs",                  "value": len(aps)},
             {"key": "numClients",              "value": len(clients)},
             {"key": "worstApUtilisation",      "value": worst_util},
-            {"key": "worstClientSatisfaction", "value": worst_sat},
             {"key": "auditIssues",             "value": total_issues},
         ]
+        # No Wi-Fi device with a score: nothing is written, rather than 100.
+        if worst_sat is not None:
+            batch.append({"key": "worstClientSatisfaction", "value": worst_sat})
 
         # v0.5.0 extras (Internet/WAN, client mix, firmware count, RF) - wholly
         # isolated so a missing field or a rogueap hiccup can never break the poll.
@@ -2581,8 +2584,9 @@ class Plugin(event_hooks.EventStreamMixin, indigo.PluginBase):
             batch.append({"key": "numLegacyClients", "value": legacy})
             batch.append({"key": "wifiGenJson", "value": json.dumps(gen, separators=(",", ":"))})
             worst = sorted(
-                (c for c in clients if not c.get("is_wired") and c.get("satisfaction") is not None),
-                key=lambda c: c.get("satisfaction") or 0)[:6]
+                (c for c in clients
+                 if not c.get("is_wired") and _as_int(c.get("satisfaction"), -1) >= 0),
+                key=lambda c: _as_int(c.get("satisfaction"), -1))[:6]
             wj = [{"n": c.get("name") or c.get("hostname") or c.get("oui") or c.get("mac"),
                    "sat": c.get("satisfaction"), "sig": c.get("signal"),
                    "ap": c.get("last_uplink_name") or ""} for c in worst]
@@ -2868,7 +2872,13 @@ class Plugin(event_hooks.EventStreamMixin, indigo.PluginBase):
         if uptime is not None:
             states.append({"key": "uptimeSeconds", "value": uptime})
         states.append({"key": "uplinkType", "value": str((data.get("uplink") or {}).get("type") or "")})
-        states.append({"key": "numClients", "value": _as_int(data.get("num_sta"), 0)})
+        # An access point's clients are what its own radios hold. The row's
+        # num_sta also counts wired devices on a router, so it is never used,
+        # and with no radio count the last figure stands.
+        on_radio = [_as_int(stt.get(r, {}).get("num_sta"), None) for r in RADIO_BAND]
+        on_radio = [n for n in on_radio if n is not None]
+        if on_radio:
+            states.append({"key": "numClients", "value": sum(on_radio)})
 
         # reboot detection (uptime dropped since last poll)
         uptimes = cache.setdefault("ap_uptime", {})

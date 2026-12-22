@@ -30,7 +30,7 @@ One for your controller. The device list shows **Connected**, **Sign-in refused*
 | **Number of APs** | How many access points the controller has. |
 | **Number of Clients** | How many devices are connected, wired and wireless together. |
 | **Worst AP Utilisation %** | The busiest channel on any band of any access point, counting only access points that are online and radios that are switched on. |
-| **Worst Client Satisfaction** | The lowest satisfaction score of any connected device. |
+| **Worst Client Satisfaction** | The lowest satisfaction score of any Wi-Fi device. Devices on a cable are left out. When no Wi-Fi device has a score, the last figure stays. |
 | **Config Audit Issue Count** | How many problems the settings check found across the access points that are online. [How it works](how-it-works.md) lists what it checks. |
 
 ### Your internet connection
@@ -94,7 +94,7 @@ The device is on while the access point is connected to the controller, and goes
 | **Device State** | What the controller says the access point is doing: **Connected**, **Upgrading**, **Provisioning**, **Offline** and so on. |
 | **Uptime (s)** | How long since the access point last started, in seconds. |
 | **Recently Rebooted** | Ticked for one check after the plugin sees the access point has restarted. |
-| **Total Clients** | How many devices are connected to it. |
+| **Total Clients** | How many devices are connected to its Wi-Fi radios. Anything on a cable, as into a router, is not counted. |
 | **Firmware Version** and **Firmware Update Available** | The firmware it runs, and whether UniFi has a newer one for it. |
 | **CPU %**, **Memory %** and **Load Average (1m)** | How hard the access point is working. |
 | **Throughput (kB/s)** | How much data it is passing, in kilobytes a second. |
