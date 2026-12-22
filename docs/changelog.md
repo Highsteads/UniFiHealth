@@ -7,6 +7,10 @@ nav_order: 9
 
 The newest version is at the top.
 
+## 0.15.2 — 22 December 2026
+
+Two figures put right. An access point's **Total Clients** is now what its own Wi-Fi radios hold, so a router no longer counts everything plugged into it by cable as its own. **Worst Client Satisfaction** looks at Wi-Fi devices only, and no longer shows 100 when none of them has a score. It keeps its last figure instead.
+
 ## 0.15.1 — 18 December 2026
 
 A patch with comments only. Adding port devices and the trigger's port list check for existing port devices differently, and each now says so in the code. Nothing the plugin does changes.
