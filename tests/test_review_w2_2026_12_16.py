@@ -1066,3 +1066,9 @@ def test_weakest_satisfaction_counts_a_client_with_no_wired_flag(monkeypatch):
     del client["is_wired"]
     ctrl = _polled(monkeypatch, [client, _client(2, 90)])
     assert ctrl.states["worstClientSatisfaction"] == 80
+
+
+def test_ap_client_count_is_not_written_when_radio_rows_have_no_count(monkeypatch):
+    apd = _one_ap(monkeypatch, ap_row(num_sta=5, radio_table_stats=[{"radio": "ng"}, {"radio": "na"}]),
+                  states={"numClients": 3})
+    assert apd.states["numClients"] == 3
