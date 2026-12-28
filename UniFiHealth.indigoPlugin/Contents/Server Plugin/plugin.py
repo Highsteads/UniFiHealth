@@ -1470,6 +1470,7 @@ class Plugin(event_hooks.EventStreamMixin, indigo.PluginBase):
                 self._note_unproven("switch" if device.deviceTypeId == "unifiSwitch" else "port")
             self.next_update = 0.0
         elif device.deviceTypeId == "unifiClient":
+            self._reg("geo_vouched").pop(device.id, None)   # the pairing may have changed
             self.client_devices[device.id] = self._bound_controller(device)
             self._offer_status_request(device)
             # Register the presence states added in 0.3.0 on devices created
@@ -1584,10 +1585,21 @@ class Plugin(event_hooks.EventStreamMixin, indigo.PluginBase):
         # _update_client never writes a geofence switch, and client-device
         # updates fall through to the guard below.
         watchers = self.geofence_watch.get(new_dev.id)
-        if watchers and bool(getattr(orig_dev, "onState", None)) != bool(getattr(new_dev, "onState", None)):
+        # Compare readings, not on/off: a switch that was unknown and now says
+        # "away" is news, and during an outage only this path hears it.
+        # One that was "off", lost its reading and says "off" again is not.
+        before, after = self._geo_reading(orig_dev), self._geo_reading(new_dev)
+        said_before = None
+        if watchers:
+            last_said = self._reg("geo_last_said")
+            said_before = before if before is not None else last_said.get(new_dev.id)
+            last_said[new_dev.id] = after if after is not None else said_before
+        if watchers and before != after and not (after is False and said_before is False):
             for client_id in list(watchers):
                 try:
-                    self._update_client(indigo.devices[client_id])
+                    if before:              # it read "on" right up to now
+                        self._reg("geo_vouched")[client_id] = self._now()
+                    self._update_client(indigo.devices[client_id], geofence_only=True)
                 except Exception as err:
                     self.logger.debug(f"geofence fast-path update ({client_id}): {err}")
             return
@@ -1613,14 +1625,24 @@ class Plugin(event_hooks.EventStreamMixin, indigo.PluginBase):
                                      else indigo.kStateImageSel.PowerOff)
         self.logger.info(f"{dev.name}: {'ON (inside home zone)' if new_state else 'OFF (left home zone)'}")
 
+    @staticmethod
+    def _geo_reading(geo):
+        """True/False from a geofence switch; None when it has nothing to say:
+        no on state, disabled in Indigo, or showing an error."""
+        on = getattr(geo, "onState", None)
+        if on is None or not getattr(geo, "enabled", True) or getattr(geo, "errorState", ""):
+            return None
+        return bool(on)
+
     def _geo_home_for(self, device):
-        """True/False from the paired geofence switch; None when not
-        configured or unreadable (fusion then degrades to Wi-Fi-only)."""
+        """True/False from the paired geofence switch; None when not configured
+        or it has no reading. With the controller answering, None means
+        Wi-Fi-only; without, the last verdict holds."""
         geo_id = _as_int(device.pluginProps.get("geofence_device"), 0)
         if not geo_id:
             return None
         try:
-            return bool(indigo.devices[geo_id].onState)
+            return self._geo_reading(indigo.devices[geo_id])
         except Exception:
             return None
 
@@ -3184,7 +3206,7 @@ class Plugin(event_hooks.EventStreamMixin, indigo.PluginBase):
         self._fire_event("clientArrived" if new_presence == "home" else "clientLeft",
                          source_id=device.id)
 
-    def _update_client(self, device):
+    def _update_client(self, device, geofence_only=False):
         """Work out presence for one tracked client. Called from the poll
         cycle, and from the geofence fast path in deviceUpdated, which
         re-reads the last answer rather than asking the controller.
@@ -3193,7 +3215,8 @@ class Plugin(event_hooks.EventStreamMixin, indigo.PluginBase):
         controller is answering, and only as of the poll it came from. When
         it is not answering, the geofence decides alone (or, with no
         geofence, the verdict holds); the cached row is never read. The
-        geofence path never moves lastSeenEpoch or client_last_seen on.
+        geofence path never moves lastSeenEpoch or client_last_seen on,
+        and (geofence_only) judges presence alone: no other trigger.
         """
         controller_id = self.client_devices.get(device.id)
         cache = self.controllers.get(controller_id)
@@ -3201,6 +3224,13 @@ class Plugin(event_hooks.EventStreamMixin, indigo.PluginBase):
             return
         now = self._now()
         geo_home = self._geo_home_for(device)
+        # When a geofence last read "on". Kept in memory only: after a restart
+        # the clock starts at the first answered check without a reading.
+        vouched = self._reg("geo_vouched")
+        if geo_home:
+            vouched[device.id] = now
+        elif geo_home is False:
+            vouched.pop(device.id, None)
         if not cache.get("poll_ok"):
             self._presence_without_controller(device, geo_home)
             return
@@ -3223,7 +3253,16 @@ class Plugin(event_hooks.EventStreamMixin, indigo.PluginBase):
             if missed[0] != poll_mark:
                 missed = (poll_mark, missed[1] + 1)
                 missing_polls[device.id] = missed
-            verdict = fused_presence(False, minutes, self.away_minutes, geo_home)
+            # A geofence that has stopped reading is not news about the phone:
+            # away_minutes runs from the later of the last sighting and the
+            # last "on" reading, and nobody away comes home without Wi-Fi.
+            no_reading = geo_home is None and _as_int(device.pluginProps.get("geofence_device"), 0) != 0
+            counted = minutes
+            if no_reading:
+                counted = int((now - max(last_seen, vouched.setdefault(device.id, now))) / 60)
+            verdict = fused_presence(False, counted, self.away_minutes, geo_home)
+            if no_reading and device.states.get("presence") != "home":
+                verdict = "away"
             if (verdict == "away" and geo_home is None and missed[1] < 2
                     and device.states.get("presence") == "home"):
                 # After an outage or a restart the first answer can be the only
@@ -3290,7 +3329,7 @@ class Plugin(event_hooks.EventStreamMixin, indigo.PluginBase):
         device.updateStatesOnServer(states)
         self._set_presence(device, "home")
         device.updateStateImageOnServer(indigo.kStateImageSel.SensorOn)
-        if sat is not None and 0 <= sat < self.sat_warn:
+        if not geofence_only and sat is not None and 0 <= sat < self.sat_warn:
             self._fire_event("clientLowSatisfaction", source_id=device.id)
 
     @staticmethod
@@ -3314,8 +3353,9 @@ class Plugin(event_hooks.EventStreamMixin, indigo.PluginBase):
 
     def _presence_without_controller(self, device, geo_home):
         """v0.9.1: the controller is not answering, so there is no Wi-Fi
-        evidence at all. With a geofence paired it decides on its own; with
-        none, nothing changes until the controller answers again. Last-seen,
+        evidence at all. A geofence with a reading decides on its own; with
+        none, nothing changes until there is one or the controller answers
+        again. Last-seen,
         signal and the other Wi-Fi states are left exactly as they were."""
         if geo_home is None:
             return

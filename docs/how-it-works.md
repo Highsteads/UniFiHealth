@@ -136,7 +136,9 @@ From then on, the two work together like this:
 
 The plugin acts on the switch the moment it changes, rather than at the next check. **Presence Source** shows what decided each verdict.
 
-While the controller is not answering, the plugin cannot tell whether the phone is on your Wi-Fi, so the switch decides on its own: on is **home** and off is **away**. **Presence Source** shows **geofence** and the summary says the controller is not answering. Nothing marks the phone as seen until the controller answers again.
+A switch with no reading, disabled or in error is not taken as **away**. While the controller is answering, Wi-Fi then decides: the **Presence: away after (minutes)** time runs from the later of the last sighting and the last time the switch was on, and someone already away stays away until their phone is seen on your Wi-Fi.
+
+While the controller is not answering, the plugin cannot tell whether the phone is on your Wi-Fi, so the switch decides on its own: on is **home** and off is **away**. **Presence Source** shows **geofence** and the summary says the controller is not answering. A switch with no reading, disabled or in error decides nothing, so presence stays as it was. Nothing marks the phone as seen until the controller answers again.
 
 If the phone's **when I leave home** automation ever fails to run, the switch stays on and the person reads as home until it is put right. I let the geofence win because a phone with Wi-Fi switched off or a flat battery at home is far more common than a failed automation.
 
