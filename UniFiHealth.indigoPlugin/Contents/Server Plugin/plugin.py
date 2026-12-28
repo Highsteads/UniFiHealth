@@ -5,8 +5,8 @@
 #              for UniFi controllers (UDM/UDR + legacy). Read-mostly; cmd/devmgr
 #              actions for AP restart / locate and a PoE port power cycle.
 # Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (0.7.3-0.9.3, 0.11.0-0.11.1); Claude Fable 5.2 (0.10.0-0.10.1); Claude Opus 5.5 (0.13.0-0.15.0); Claude Sonnet 5.5 (0.12.0, 0.15.1); Claude Opus 5.6 (0.15.2)
-# Date:        22-12-2026
-# Version:     0.15.2
+# Date:        28-12-2026
+# Version:     0.15.3
 #
 # v0.15.0 (17-12-2026): LIVE CONTROLLER EVENTS AND PORT CONTROL. A listener on
 #   the controller's event WebSocket (event_stream.py, event_hooks.py) with 18
@@ -428,7 +428,7 @@ LED_WAIT_SECONDS = 60
 # passthrough is a cut, see port_control.is_restoring).
 PORT_CHANGE_WAIT_SECONDS = 600
 
-PLUGIN_VERSION = "0.15.2"
+PLUGIN_VERSION = "0.15.3"
 FOLDER_NAME = "UniFi Health"
 
 

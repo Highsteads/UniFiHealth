@@ -2,7 +2,7 @@
 
 **See how well your UniFi Wi-Fi is working from Indigo, and which settings are holding it back.**
 
-**Version:** 0.15.2 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later and a UniFi controller
+**Version:** 0.15.3 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later and a UniFi controller
 
 **[Read the full guide](https://highsteads.github.io/UniFiHealth/)** — setting up, what everything means, and what to do when something goes wrong.
 
@@ -67,6 +67,8 @@ UniFi Health runs happily alongside [durosity's UniFi plugin](https://github.com
 The [full guide](https://highsteads.github.io/UniFiHealth/) goes through each step, explains every setting, and covers what to do if something does not work.
 
 ## What's new
+
+**v0.15.3** — A phone is no longer marked away because its geofence switch has no reading, is disabled or is in error. While the controller is silent the last answer holds, and Wi-Fi decides once it answers.
 
 **v0.15.2** — Two figures put right. An access point's **Total Clients** is now what its own Wi-Fi radios hold, so a router no longer counts everything plugged into it by cable as its own. **Worst Client Satisfaction** looks at Wi-Fi devices only, and no longer shows 100 when none of them has a score. It keeps its last figure instead.
 

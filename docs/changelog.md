@@ -7,6 +7,11 @@ nav_order: 9
 
 The newest version is at the top.
 
+## 0.15.3 — 28 December 2026
+
+- **A geofence switch that cannot be read no longer counts as "away".** A switch with no reading, disabled or in error was taken as off, so a phone could be marked away while the controller was not answering. It is now taken as unknown. The last answer holds while the controller is silent, and Wi-Fi decides while it answers.
+- **What this changes for you.** While the switch gives no reading, a real departure is noticed after the usual away minutes on Wi-Fi alone. A switch that breaks while it is on no longer keeps a sleeping phone at home.
+
 ## 0.15.2 — 22 December 2026
 
 Two figures put right. An access point's **Total Clients** is now what its own Wi-Fi radios hold, so a router no longer counts everything plugged into it by cable as its own. **Worst Client Satisfaction** looks at Wi-Fi devices only, and no longer shows 100 when none of them has a score. It keeps its last figure instead.
