@@ -24,9 +24,9 @@
 #                address's query words.
 #              - jens-maus/node-unifi: the newer client_connected and
 #                client_disconnected notices.
-# Author:      CliveS & Claude Fable 5.2
-# Date:        17-12-2026
-# Version:     1.0
+# Author:      CliveS & Claude Fable 5.2; Claude Opus 5.6 (1.1)
+# Date:        02-01-2027
+# Version:     1.1
 
 import base64
 import hashlib
@@ -543,7 +543,7 @@ _MAC = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
 # password (a settings sync does), so nothing is passed on by default.
 _KEEP_FIELDS = ("key", "_id", "id", "time", "timestamp", "datetime", "msg", "subsystem",
                 "ap", "sw", "gw", "dm", "xg", "bb", "user", "client", "guest",
-                "hostname", "name", "ssid", "network", "channel", "channel_from",
+                "hostname", "name", "ssid", "essid", "network", "channel", "channel_from",
                 "channel_to", "radio", "radio_from", "radio_to", "ap_from", "ap_to",
                 "ap_name", "sw_name", "gw_name", "ap_displayName", "sw_displayName",
                 "gw_displayName", "version_from", "version_to", "version", "port",
@@ -565,6 +565,14 @@ def safe_name(value, limit=60):
     Log and the status menu item print these, so nothing else a controller
     might put there can reach them."""
     return _NOT_NAME.sub("", value if isinstance(value, str) else "")[:limit]
+
+
+def network_name(value, limit=32):
+    """A Wi-Fi network's name as it may be printed. Anybody near the house can
+    choose one, so line breaks and other characters that do not print become
+    spaces, and it is cut to the 32 characters a real one can have."""
+    text = "".join(c if c.isprintable() else " " for c in value) if isinstance(value, str) else ""
+    return " ".join(text.split())[:limit].strip().replace('"', "'")
 
 
 def slim_event(row, message_type=""):
@@ -782,7 +790,9 @@ def event_text(event, names=None):
             return f"{device} reports a PoE overload{on_port}."
         return f"{device} cut PoE power{on_port}."
     if kind == EV_ROGUE_AP:
-        return f"{device} detected a rogue access point."
+        name = network_name(event.get("essid"))
+        named = f' named "{name}"' if name else ""
+        return f"{device} detected a rogue access point{named}."
     if kind == EV_ROGUE_DHCP:
         return f"{device} detected a rogue DHCP server{on_port}."
     if kind == EV_RADAR:

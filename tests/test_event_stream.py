@@ -909,6 +909,7 @@ TEXTS = {
     "poe_overload": "Garage Switch reports a PoE overload on port 4.",
     "poe_disconnect": "Garage Switch cut PoE power on port 4.",
     "rogue_ap": "Hall AP detected a rogue access point.",
+    "rogue_ap_named": 'Hall AP detected a rogue access point named "element-0123456789abcdef".',
     "rogue_dhcp": "Garage Switch detected a rogue DHCP server on port 7.",
     "radar": "Hall AP detected radar on channel 100 and will change channel.",
     "interference": "Hall AP reports possible interference.",
@@ -942,6 +943,19 @@ def test_every_event_reads_as_a_sentence_even_with_no_names():
         assert "|" not in said and "=" not in said
     assert ES.event_text(_event("switch_restarted")) == "Switch 16 restarted."
     assert ES.event_text(_event("ap_lost_contact")) == f"{AP} lost contact with the controller."
+
+
+@pytest.mark.parametrize("essid, said", [
+    ("Next Door", ' named "Next Door".'),
+    ("  Caf\u00e9   5G ", ' named "Caf\u00e9 5G".'),
+    ('a"b', " named \"a'b\"."),
+    ("one\ntwo\x1b[31m\u202ered", ' named "one two [31m red".'),
+    ("x" * 90, f' named "{"x" * 32}".'),
+    ("", "."), ("   ", "."), ("\x00\x00", "."), (None, "."), (7, "."), (["a"], "."),
+])
+def test_the_name_a_stranger_gave_its_network_is_made_safe_to_print(essid, said):
+    row = dict(MSG["rogue_ap_named"]["data"][0], essid=essid)
+    assert ES.event_text(ES.slim_event(row), NAMES) == "Hall AP detected a rogue access point" + said
 
 
 # ===== F: the plugin side ====================================================
@@ -1155,6 +1169,58 @@ def test_a_known_event_with_no_trigger_does_nothing(monkeypatch):
                                      "_type": "events"})
     p._events_tick_one(CTRL)
     assert p.ran == [] and p.record.unknown == {} and p.record.count == 1
+
+
+def _hear_rogue(p, *names):
+    base_row = _event("rogue_ap_named")
+    for name in names:
+        p.rogues = getattr(p, "rogues", 0) + 1
+        p.record.listener.events.append(
+            dict(base_row, essid=name, time=1600000200000 + p.rogues, msg=f"{name} {p.rogues}"))
+    p._events_tick_one(CTRL)
+
+
+def _rogue_lines(p):
+    return [c.args[0].split('"')[1] for c in p.logger.info.call_args_list if "rogue" in c.args[0]]
+
+
+def test_a_stranger_is_logged_even_just_after_the_houses_own_network(monkeypatch):
+    p = rig(monkeypatch)
+    _hear_rogue(p, "element-1", "element-1", "Stranger", "element-1", "Stranger")
+    assert _rogue_lines(p) == ["element-1", "Stranger"]
+    p.clock[0] += 599
+    _hear_rogue(p, "Stranger")
+    assert _rogue_lines(p) == ["element-1", "Stranger"]
+    p.clock[0] += 2
+    _hear_rogue(p, "Stranger")
+    assert _rogue_lines(p) == ["element-1", "Stranger", "Stranger"]
+
+
+def test_many_rogue_names_at_once_do_not_fill_the_log(monkeypatch):
+    p = rig(monkeypatch)
+    _hear_rogue(p, *[f"n{i}" for i in range(40)])
+    assert _rogue_lines(p) == ["n0", "n1", "n2", "n3", "n4"]
+    p.clock[0] += 601
+    _hear_rogue(p, "n30")
+    assert _rogue_lines(p)[5:] == ["n30"]
+
+
+def test_five_names_from_one_access_point_do_not_silence_another(monkeypatch):
+    p = rig(monkeypatch)
+    _hear_rogue(p, *[f"n{i}" for i in range(9)])
+    p.record.listener.events.append(
+        dict(_event("rogue_ap_named"), ap=AP2, essid="Stranger", time=1600000300000, msg="other"))
+    p._events_tick_one(CTRL)
+    assert _rogue_lines(p)[5:] == ["Stranger"]
+
+
+def test_a_full_memory_of_lines_forgets_only_the_old_ones(monkeypatch):
+    p = rig(monkeypatch)
+    old, fresh = p._now() - 601, p._now() - 5
+    p.record.info_said = {("x", str(i)): old for i in range(600)}
+    p.record.info_said[(ES.EV_POE, SW)] = fresh
+    _hear_rogue(p, "n0")
+    assert set(p.record.info_said) == {(ES.EV_POE, SW), (ES.EV_ROGUE_AP, AP, "n0")}
 
 
 def test_a_device_event_is_logged_once_in_plain_words_and_not_again_for_ten_minutes(monkeypatch):
@@ -1848,7 +1914,8 @@ def test_every_fixture_message_says_where_it_came_from():
         for name, item in FIX[group].items():
             assert len(item["_source"]) > 40, name
     for item in FIX["recorded"].values():
-        assert "aiounifi" in item["_source"] and "204583b" in item["_source"]
+        assert ("aiounifi" in item["_source"] and "204583b" in item["_source"]
+                or item["_source"].startswith("Recorded by this project on a UniFi Dream Router 7"))
     for item in FIX["documented"].values():
         assert "Built by hand" in item["_source"] or "alarm record shown in" in item["_source"]
     used = copy.deepcopy(FIX)

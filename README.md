@@ -2,7 +2,7 @@
 
 **See how well your UniFi Wi-Fi is working from Indigo, and which settings are holding it back.**
 
-**Version:** 0.15.3 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later and a UniFi controller
+**Version:** 0.15.4 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later and a UniFi controller
 
 **[Read the full guide](https://highsteads.github.io/UniFiHealth/)** — setting up, what everything means, and what to do when something goes wrong.
 
@@ -67,6 +67,8 @@ UniFi Health runs happily alongside [durosity's UniFi plugin](https://github.com
 The [full guide](https://highsteads.github.io/UniFiHealth/) goes through each step, explains every setting, and covers what to do if something does not work.
 
 ## What's new
+
+**v0.15.4** — The Event Log line for a rogue access point now gives the name of the network that was heard, such as `detected a rogue access point named "Next Door"`, so you can see whether it is one you know. It can be your own: on a UniFi Dream Router 7 the controller reported two of the house's own access points, for a hidden network that UniFi makes itself.
 
 **v0.15.3** — A phone is no longer marked away because its geofence switch has no reading, is disabled or is in error. While the controller is silent the last answer holds, and Wi-Fi decides once it answers.
 

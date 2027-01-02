@@ -7,6 +7,12 @@ nav_order: 9
 
 The newest version is at the top.
 
+## 0.15.4 — 2 January 2027
+
+- **A rogue access point is named.** The Event Log line for a rogue access point now gives the name of the network that was heard, such as `detected a rogue access point named "Next Door"`, so you can see whether it is one you know. It can be your own: on a UniFi Dream Router 7 the controller reported two of the house's own access points, for a hidden network that UniFi makes itself. **Last Controller Event** gives the name too.
+- **A second name is not hidden by the first.** The plugin writes one line in ten minutes for the same event on the same device. For rogue access points it now goes by the name as well, up to five names from one device in ten minutes.
+- The name comes from the controller's own message, read on a real Dream Router 7. When the message holds no name the line reads as before.
+
 ## 0.15.3 — 28 December 2026
 
 - **A geofence switch that cannot be read no longer counts as "away".** A switch with no reading, disabled or in error was taken as off, so a phone could be marked away while the controller was not answering. It is now taken as unknown. The last answer holds while the controller is silent, and Wi-Fi decides while it answers.

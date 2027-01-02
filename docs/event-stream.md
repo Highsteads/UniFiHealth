@@ -7,7 +7,7 @@ nav_order: 5.5
 
 The plugin normally asks the controller how things are once a minute. A UniFi controller also offers a **live event stream**: one connection that stays open, down which the controller says what happens as it happens: an access point restarted, a phone roamed, radar was detected. The plugin can listen to it, and each kind of event has its own trigger.
 
-Everything on this page is **Built from the documents, not yet proven**. The plugin was written from what other open projects read from the same stream and from the messages they recorded, and has not yet been seen working against a real controller. The first time the stream connects, the Event Log says so and asks for a report. If something here does not match what your controller does, please say so on the Indigo forum or in a GitHub issue. **Show Event Stream Status**, below, gives you the facts to send.
+Everything on this page is **Built from the documents, not yet proven**, unless it says otherwise. The plugin was written from what other open projects read from the same stream and from the messages they recorded, and most of it has not yet been seen working against a real controller. The first time the stream connects, the Event Log says so and asks for a report. If something here does not match what your controller does, please say so on the Indigo forum or in a GitHub issue. **Show Event Stream Status**, below, gives you the facts to send.
 
 ## What it does and does not do
 
@@ -47,7 +47,7 @@ To use one, create a trigger, set its type to **UniFi Health**, and choose one o
 | **A UniFi Device Was Adopted** | The controller adopted a device, or adopted it again by itself. | Access points, switches, gateways | Built from the documents, not yet proven |
 | **A Switch Is Overheating** | A switch reports that it is too hot. | Switches, gateways | Built from the documents, not yet proven |
 | **A PoE Overload or a PoE Port Lost Power** | A switch reports that its ports asked for more PoE power than it can give, or that it cut power to a port. | Switches, gateways | Built from the documents, not yet proven |
-| **A Rogue Access Point Was Detected** | An access point hears another one that pretends to be part of your network. | Access points | Built from the documents, not yet proven |
+| **A Rogue Access Point Was Detected** | An access point hears a network that the controller does not count as yours. It is often harmless: see the note below. | Access points | The report has been seen from a UniFi Dream Router 7, the trigger itself is not yet proven |
 | **A Rogue DHCP Server Was Detected** | A switch sees a second device handing out addresses. | Switches, gateways | Built from the documents, not yet proven |
 | **Radar Was Detected (DFS channel change)** | An access point on a 5 GHz channel shared with radar heard radar, and has to change channel. | Access points | Built from the documents, not yet proven |
 | **Possible Interference Was Reported** | An access point reports interference on its channel. | Access points | Built from the documents, not yet proven |
@@ -63,6 +63,8 @@ Two things to know about the device you pick:
 - A trigger set to one device runs only when that device has an Indigo device. A switch with no Indigo device still runs a trigger left on **any**.
 - A console that is both your router and an access point, such as a Dream Router, has two Indigo devices. An event about it runs a trigger set to either.
 
+A **rogue access point** is the controller's own word, and it does not mean that anybody has got into your network. On the Dream Router 7 where it was seen, the two access points reported were the house's own. They were sending out a hidden network, with a name that starts `element-`, which UniFi makes itself. The Event Log and **Last Controller Event** give the network's name when the controller sends one, so you can see whether you know it.
+
 The older triggers on the [Actions and triggers](actions-and-triggers.md) page, such as **An Access Point Rebooted** and **The Internet Line Was Lost**, are worked out from the regular checks and are unchanged. They are the ones to rely on until the live events are proven.
 
 Joining and leaving have no live trigger of their own. Use **A Tracked Client Arrived** and **A Tracked Client Left**. The stream makes arriving quicker. Leaving still waits the **Presence: away after** time, so it is no quicker than before.
@@ -75,7 +77,7 @@ The stream is kept quiet on purpose:
 - Nothing when it drops and reconnects, which a controller does now and then.
 - One warning when it has been down for ten minutes while the controller itself is still answering, and one line when it comes back.
 - One line if the controller will not offer the stream, with the reason. The plugin then asks again once an hour.
-- One line for each event about your UniFi devices or your internet line, in plain words, and at most one every ten minutes for the same kind of event on the same device. Clients joining, leaving and roaming, and sign-ins, are written only at the **Debug** log level.
+- One line for each event about your UniFi devices or your internet line, in plain words, and at most one every ten minutes for the same kind of event on the same device. A rogue access point is counted by its network's name as well, so a name you have not seen still gets its line, up to five names from one device in ten minutes. Clients joining, leaving and roaming, and sign-ins, are written only at the **Debug** log level.
 
 An event the plugin does not know is counted and otherwise ignored.
 

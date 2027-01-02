@@ -258,7 +258,7 @@
                 <List class="self" method="get_event_device_choices" dynamicReload="true"/>
             </Field>
             <Field id="streamNote" type="label" fontSize="small" fontColor="darkgray">
-                <Label>Runs once each time the controller reports it on its live event stream. Built from the documents, not yet proven on a real controller.</Label>
+                <Label>Runs once each time the controller reports it on its live event stream. The report has been seen from a UniFi Dream Router 7, the trigger itself is not yet proven. It can be one of your own access points: the Event Log names the network.</Label>
             </Field>
         </ConfigUI>
     </Event>

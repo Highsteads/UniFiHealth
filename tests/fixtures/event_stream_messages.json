@@ -1,5 +1,5 @@
 {
- "_about": "Controller event stream messages for tests/test_event_stream.py. 'recorded' are real messages another project captured. 'documented' are built by hand from named documents, and a test that passes on one proves the plugin against that document, not against a controller. No address here is from a real network.",
+ "_about": "Controller event stream messages for tests/test_event_stream.py. 'recorded' are real messages, captured by another project or, where its _source says so, by this one. 'documented' are built by hand from named documents, and a test that passes on one proves the plugin against that document, not against a controller. No address here is from a real network.",
  "macs": {
   "client": "00:00:00:00:00:01",
   "ap": "80:2a:a8:00:01:02",
@@ -193,6 +193,35 @@
       "time": 1589054797635,
       "version_from": "4.0.66.10832",
       "version_to": "4.3.13.11253"
+     }
+    ]
+   }
+  },
+  "rogue_ap_named": {
+   "_source": "Recorded by this project on a UniFi Dream Router 7 on 02-01-2027, with the addresses, names, ids and times changed. The real message has no _id.",
+   "message": {
+    "meta": {
+     "rc": "ok",
+     "message": "events"
+    },
+    "data": [
+     {
+      "ap": "80:2a:a8:00:01:02",
+      "name": "Hall Router",
+      "mac": "02:00:00:00:00:0a",
+      "essid": "element-0123456789abcdef",
+      "rogue_channel": "37",
+      "signal_strength": 33,
+      "dm_model": "UDMA67A",
+      "dm_name": "Hall Router",
+      "dm_displayName": "Hall Router",
+      "key": "EVT_AP_DetectRogueAP",
+      "subsystem": "wlan",
+      "is_negative": true,
+      "site_id": "00000000-0000-0000-0000-000000000000",
+      "time": 1600000012000,
+      "datetime": "2020-09-13T12:26:52Z",
+      "msg": "Rogue Access Point element-0123456789abcdef [02:00:00:00:00:0a] signal strength 33 at channel 37 was detected by AP[80:2a:a8:00:01:02]"
      }
     ]
    }

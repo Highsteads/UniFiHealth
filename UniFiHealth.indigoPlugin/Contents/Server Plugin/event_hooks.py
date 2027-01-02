@@ -11,9 +11,9 @@
 #              states and logs the few lines the stream is allowed. The
 #              listener thread itself never calls Indigo. Nothing here imports
 #              indigo: devices are reached through the plugin's own methods.
-# Author:      CliveS & Claude Fable 5.2
-# Date:        17-12-2026
-# Version:     1.0
+# Author:      CliveS & Claude Fable 5.2; Claude Opus 5.6 (1.1)
+# Date:        02-01-2027
+# Version:     1.1
 
 from datetime import datetime
 
@@ -48,6 +48,7 @@ EVENT_POLL_TRIES    = 2        # early checks one join or leave may ask for
 TEXT_WRITE_GAP      = 5.0      # the text and the count are written at most this often
 AHEAD_SECONDS       = 86400    # an event time further ahead than this is not believed
 INFO_LINE_GAP       = 600.0    # one Event Log line per kind of event and device in this time
+ROGUE_NAMES_SAID    = 5        # differently named rogue networks logged per device in that time
 KEYS_COUNTED        = 120
 
 UNPROVEN_STREAM_WORDS = (
@@ -402,6 +403,18 @@ class EventStreamMixin:
                 way = es.wan_direction(event)
                 match = lambda props: wan_filter_wants(props, way)
             self._fire_event(kind, source_id=ids, match=match)
+            if kind == es.EV_ROGUE_AP:
+                # By name too: the house's own hidden network must not hide the
+                # line about a stranger's in the ten minutes after it.
+                since = now - INFO_LINE_GAP
+                said = {k for k, when in record.info_said.items()
+                        if k[:2] == (kind, mac) and when > since}
+                name = (kind, mac, es.network_name(event.get("essid")))
+                if name not in said and len(said) >= ROGUE_NAMES_SAID:
+                    self.logger.debug(f"event stream: {text}")
+                    return
+                self._events_info(record, name, text, now, controller_id)
+                return
             self._events_info(record, (kind, mac), text, now, controller_id)
             return
         self._fire_event(kind, source_id=controller_id)
@@ -425,7 +438,8 @@ class EventStreamMixin:
             self.logger.debug(f"event stream: {text}")
             return
         if len(record.info_said) > 500:
-            record.info_said.clear()
+            record.info_said = {k: when for k, when in record.info_said.items()
+                                if now - when < INFO_LINE_GAP}
         record.info_said[key] = now
         try:
             name = str(self._indigo_device(controller_id).name)
